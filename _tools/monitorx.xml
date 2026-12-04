@@ -1,0 +1,12 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <int name="themeForce" value="1" />
+    <long name="pairedAt" value="1796257562" />
+    <int name="httpPort" value="8133" />
+    <string name="host">192.168.31.86</string>
+    <string name="token">eb7c8f9645d8fd11f8effa0cf3939ec9</string>
+    <int name="wsPort" value="8134" />
+    <boolean name="musicAuto" value="true" />
+    <string name="deviceName">U20</string>
+    <boolean name="oldMode" value="false" />
+</map>

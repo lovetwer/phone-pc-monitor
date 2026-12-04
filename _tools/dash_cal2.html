@@ -1,0 +1,3453 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>PC 监控</title>
+<script>
+/* 主题抢在首帧前定下来：默认 19:00-07:00 夜间；
+   ?theme=dark|light|auto 或上次手动选的（localStorage）优先 */
+(function(){
+  var m = /[?&]theme=(dark|light|auto)/.exec(location.search);
+  var s = null;
+  try { s = localStorage.getItem('ppm-theme'); } catch (e){}
+  var h = new Date().getHours();
+  var d;
+  if (m) d = (m[1] === 'auto') ? (h >= 19 || h < 7) : (m[1] === 'dark');
+  else if (s === 'dark' || s === 'light') d = (s === 'dark');
+  else d = (h >= 19 || h < 7);
+  document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light');
+  /* APP 的原生待机屏不跑 JS，只能靠标题拿到生效主题；
+     后缀区分手选/自动，因为 PC 关机一整天后自动模式该按当前时刻重新判定，手选才该沿用 */
+  document.title = 'PC 监控|' + (d ? 'dark' : 'light') +
+    (((m && m[1] !== 'auto') || s === 'dark' || s === 'light') ? '|manual' : '|auto');
+})();
+</script>
+<style>*{ margin:0; padding:0; box-sizing:border-box; -webkit-box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html, body{ width:100%; height:100%; overflow:hidden; }
+/* ── 舞台：固定 960x540 设计稿，JS 等比缩放适配任意视口 ── */
+#stage{ position:fixed; left:0; top:0; width:960px; height:432px;
+  display:-webkit-flex; display:flex; -webkit-flex-direction:column; flex-direction:column; padding:8px 10px 9px;
+  -webkit-transform-origin:0 0; transform-origin:0 0; }
+body{
+  font-family:'Segoe UI',-apple-system,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#101312;
+  display:-webkit-flex; display:flex; -webkit-flex-direction:column; flex-direction:column; padding:8px 10px 9px;
+  background:
+    radial-gradient(ellipse at 10% -12%, rgba(214,240,224,0.32) 0%, rgba(255,255,255,0) 54%),
+    radial-gradient(ellipse at 102% 112%, rgba(240,238,232,0.30) 0%, rgba(255,255,255,0) 50%),
+    linear-gradient(168deg, #ffffff 0%, #fafaf9 56%, #f5f5f3 100%);
+}
+html[data-theme="dark"] body{
+  font-family:'Segoe UI',-apple-system,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#e9eeea;
+  display:-webkit-flex; display:flex; -webkit-flex-direction:column; flex-direction:column; padding:8px 10px 9px;
+  background:
+    radial-gradient(ellipse at 10% -12%, rgba(38,120,80,0.22) 0%, rgba(255,255,255,0) 54%),
+    radial-gradient(ellipse at 102% 112%, rgba(60,80,70,0.18) 0%, rgba(255,255,255,0) 50%),
+    linear-gradient(168deg, #161c19 0%, #0f1311 56%, #0b0f0d 100%);
+}
+body{
+  font-family:'Segoe UI',-apple-system,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#101312;
+  display:-webkit-flex; display:flex; -webkit-flex-direction:column; flex-direction:column; padding:8px 10px 9px;
+  background:
+    radial-gradient(ellipse at 10% -12%, rgba(214,240,224,0.32) 0%, rgba(255,255,255,0) 54%),
+    radial-gradient(ellipse at 102% 112%, rgba(240,238,232,0.30) 0%, rgba(255,255,255,0) 50%),
+    linear-gradient(168deg, #ffffff 0%, #fafaf9 56%, #f5f5f3 100%);
+}
+/* 极淡点阵，只作纸纹 */
+body::before{
+  content:''; position:absolute; left:0; top:0; right:0; bottom:0; z-index:0; pointer-events:none;
+  background-image:radial-gradient(rgba(27,30,29,0.05) 1px, transparent 1px);
+  background-size:24px 24px;
+  -webkit-mask-image:radial-gradient(ellipse at 50% 40%, #000 10%, rgba(0,0,0,0) 72%);
+  mask-image:radial-gradient(ellipse at 50% 40%, #000 10%, rgba(0,0,0,0) 72%);
+}
+html[data-theme="dark"] /* 极淡点阵，只作纸纹 */
+body::before{
+  content:''; position:absolute; left:0; top:0; right:0; bottom:0; z-index:0; pointer-events:none;
+  background-image:radial-gradient(rgba(255,255,255,0.045) 1px, transparent 1px);
+  background-size:24px 24px;
+  -webkit-mask-image:radial-gradient(ellipse at 50% 40%, #000 10%, rgba(0,0,0,0) 72%);
+  mask-image:radial-gradient(ellipse at 50% 40%, #000 10%, rgba(0,0,0,0) 72%);
+}
+/* 极淡点阵，只作纸纹 */
+body::before{
+  content:''; position:absolute; left:0; top:0; right:0; bottom:0; z-index:0; pointer-events:none;
+  background-image:radial-gradient(rgba(27,30,29,0.05) 1px, transparent 1px);
+  background-size:24px 24px;
+  -webkit-mask-image:radial-gradient(ellipse at 50% 40%, #000 10%, rgba(0,0,0,0) 72%);
+  mask-image:radial-gradient(ellipse at 50% 40%, #000 10%, rgba(0,0,0,0) 72%);
+}
+.hd, .bezel, .rail{ position:relative; z-index:1; }
+/* ══════════════════════════════════════════════
+   顶栏：一条细线，无卡片
+   ══════════════════════════════════════════════ */
+.hd{
+  -webkit-flex:0 0 30px; flex:0 0 30px;
+  display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; padding:0 3px; border-bottom:1px solid rgba(16,19,18,0.07);
+}
+html[data-theme="dark"] /* ══════════════════════════════════════════════
+   顶栏：一条细线，无卡片
+   ══════════════════════════════════════════════ */
+.hd{
+  -webkit-flex:0 0 30px; flex:0 0 30px;
+  display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; padding:0 3px; border-bottom:1px solid rgba(255,255,255,0.07);
+}
+/* ══════════════════════════════════════════════
+   顶栏：一条细线，无卡片
+   ══════════════════════════════════════════════ */
+.hd{
+  -webkit-flex:0 0 30px; flex:0 0 30px;
+  display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; padding:0 3px; border-bottom:1px solid rgba(16,19,18,0.07);
+}
+.hd .mark{ width:3px; height:15px; border-radius:2px;
+  background:linear-gradient(180deg, #12804a, #0b6139); }
+html[data-theme="dark"] .hd .mark{ width:3px; height:15px; border-radius:2px;
+  background:linear-gradient(180deg, #45b47f, #2a9563); }
+.hd .mark{ width:3px; height:15px; border-radius:2px;
+  background:linear-gradient(180deg, #12804a, #0b6139); }
+.host{ font:700 11.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; letter-spacing:1.1px; color:#101312;
+  text-transform:uppercase; max-width:262px; overflow:hidden; white-space:nowrap;
+  text-overflow:ellipsis; }
+html[data-theme="dark"] .host{ font:700 11.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; letter-spacing:1.1px; color:#e9eeea;
+  text-transform:uppercase; max-width:262px; overflow:hidden; white-space:nowrap;
+  text-overflow:ellipsis; }
+.host{ font:700 11.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; letter-spacing:1.1px; color:#101312;
+  text-transform:uppercase; max-width:262px; overflow:hidden; white-space:nowrap;
+  text-overflow:ellipsis; }
+.pill{ display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; font-size:9px; font-weight:600; letter-spacing:1px; color:#0f7444;
+  padding:3px 8px 3px 6px; border-radius:20px;
+  background:#eaf5ee; border:1px solid #cfe8da; }
+html[data-theme="dark"] .pill{ display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; font-size:9px; font-weight:600; letter-spacing:1px; color:#5cc38c;
+  padding:3px 8px 3px 6px; border-radius:20px;
+  background:rgba(69,180,127,0.13); border:1px solid rgba(69,180,127,0.26); }
+.pill{ display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; font-size:9px; font-weight:600; letter-spacing:1px; color:#0f7444;
+  padding:3px 8px 3px 6px; border-radius:20px;
+  background:#eaf5ee; border:1px solid #cfe8da; }
+.pill .dot{ width:5px; height:5px; border-radius:50%; background:#12804a;
+  box-shadow:0 0 0 2.5px rgba(18,128,74,0.15); }
+html[data-theme="dark"] .pill .dot{ width:5px; height:5px; border-radius:50%; background:#45b47f;
+  box-shadow:0 0 0 2.5px rgba(18,128,74,0.15); }
+.pill .dot{ width:5px; height:5px; border-radius:50%; background:#12804a;
+  box-shadow:0 0 0 2.5px rgba(18,128,74,0.15); }
+.pill.off{ color:#b8322a; background:#fbeeec; border-color:#f2d8d4; }
+html[data-theme="dark"] .pill.off{ color:#e8786d; background:rgba(226,86,74,0.14); border-color:rgba(226,86,74,0.30); }
+.pill.off{ color:#b8322a; background:#fbeeec; border-color:#f2d8d4; }
+.pill.off .dot{ background:#d63b2f; box-shadow:0 0 0 2.5px rgba(193,84,63,0.15); }
+html[data-theme="dark"] .pill.off .dot{ background:#e2564a; box-shadow:0 0 0 2.5px rgba(193,84,63,0.15); }
+.pill.off .dot{ background:#d63b2f; box-shadow:0 0 0 2.5px rgba(193,84,63,0.15); }
+.up{ font-size:9.5px; letter-spacing:0.6px; color:#8f968f;
+  padding-left:10px; border-left:1px solid #e7e8e4; }
+html[data-theme="dark"] .up{ font-size:9.5px; letter-spacing:0.6px; color:#8b948c;
+  padding-left:10px; border-left:1px solid #242b27; }
+.up{ font-size:9.5px; letter-spacing:0.6px; color:#8f968f;
+  padding-left:10px; border-left:1px solid #e7e8e4; }
+.clock{ margin-left:auto; font:700 21px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; letter-spacing:1.4px;
+  color:#101312; font-variant-numeric:tabular-nums;
+  -webkit-user-select:none; user-select:none; cursor:pointer; }
+html[data-theme="dark"] .clock{ margin-left:auto; font:700 21px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; letter-spacing:1.4px;
+  color:#e9eeea; font-variant-numeric:tabular-nums;
+  -webkit-user-select:none; user-select:none; cursor:pointer; }
+.clock{ margin-left:auto; font:700 21px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; letter-spacing:1.4px;
+  color:#101312; font-variant-numeric:tabular-nums;
+  -webkit-user-select:none; user-select:none; cursor:pointer; }
+/* ══════════════════════════════════════════════
+   仪表台：一整块面板，用发丝线分区
+   ══════════════════════════════════════════════ */
+.bezel{
+  -webkit-flex:1 1 auto; flex:1 1 auto; min-height:0;
+  display:-webkit-flex; display:flex;
+  background:#ffffff; border:1px solid #e7e8e4; border-radius:18px; overflow:hidden;
+  box-shadow:0 1px 1px rgba(28,36,32,0.035), 0 20px 36px -28px rgba(28,36,32,0.55),
+           inset 0 1px 0 #ffffff;
+}
+html[data-theme="dark"] /* ══════════════════════════════════════════════
+   仪表台：一整块面板，用发丝线分区
+   ══════════════════════════════════════════════ */
+.bezel{
+  -webkit-flex:1 1 auto; flex:1 1 auto; min-height:0;
+  display:-webkit-flex; display:flex;
+  background:#161c19; border:1px solid #242b27; border-radius:18px; overflow:hidden;
+  box-shadow:0 1px 2px rgba(0,0,0,0.55), 0 26px 44px -30px #000000,
+           inset 0 1px 0 rgba(255,255,255,0.05);
+}
+/* ══════════════════════════════════════════════
+   仪表台：一整块面板，用发丝线分区
+   ══════════════════════════════════════════════ */
+.bezel{
+  -webkit-flex:1 1 auto; flex:1 1 auto; min-height:0;
+  display:-webkit-flex; display:flex;
+  background:#ffffff; border:1px solid #e7e8e4; border-radius:18px; overflow:hidden;
+  box-shadow:0 1px 1px rgba(28,36,32,0.035), 0 20px 36px -28px rgba(28,36,32,0.55),
+           inset 0 1px 0 #ffffff;
+}
+/* 主表：CPU 温度 */
+.hero{
+  -webkit-flex:0 0 410px; flex:0 0 410px;
+  display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; padding:4px 10px 4px 6px; border-right:1px solid #f0f1ee;
+  background:linear-gradient(180deg, #ffffff 0%, #ffffff 100%);
+}
+html[data-theme="dark"] /* 主表：CPU 温度 */
+.hero{
+  -webkit-flex:0 0 410px; flex:0 0 410px;
+  display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; padding:4px 10px 4px 6px; border-right:1px solid #1c221f;
+  background:linear-gradient(180deg, #161c19 0%, #161c19 100%);
+}
+/* 主表：CPU 温度 */
+.hero{
+  -webkit-flex:0 0 410px; flex:0 0 410px;
+  display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; padding:4px 10px 4px 6px; border-right:1px solid #f0f1ee;
+  background:linear-gradient(180deg, #ffffff 0%, #ffffff 100%);
+}
+#gcpu{ display:block; }
+.spec{ -webkit-flex:1 1 auto; flex:1 1 auto; min-width:0; }
+.spec .s{ padding:7px 0 7px 2px; border-bottom:1px solid #f0f1ee; }
+html[data-theme="dark"] .spec .s{ padding:7px 0 7px 2px; border-bottom:1px solid #1c221f; }
+.spec .s{ padding:7px 0 7px 2px; border-bottom:1px solid #f0f1ee; }
+.spec .s:last-child{ border-bottom:0; }
+.spec .k{ display:block; font-size:12px; font-weight:700; letter-spacing:0.7px; color:#79807a; }
+html[data-theme="dark"] .spec .k{ display:block; font-size:12px; font-weight:700; letter-spacing:0.7px; color:#97a09a; }
+.spec .k{ display:block; font-size:12px; font-weight:700; letter-spacing:0.7px; color:#79807a; }
+.spec .v{ display:block; margin-top:4px; font:700 17px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#101312;
+  font-variant-numeric:tabular-nums; white-space:nowrap; letter-spacing:-0.1px; }
+html[data-theme="dark"] .spec .v{ display:block; margin-top:4px; font:700 17px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#e9eeea;
+  font-variant-numeric:tabular-nums; white-space:nowrap; letter-spacing:-0.1px; }
+.spec .v{ display:block; margin-top:4px; font:700 17px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#101312;
+  font-variant-numeric:tabular-nums; white-space:nowrap; letter-spacing:-0.1px; }
+/* 单位：抬到数字视觉中线，颜色压到中灰——原来的 #b9beb9 在 8.5px 下等于消失 */
+.spec .v em{ font-style:normal; font-size:13px; font-weight:700; color:#8f968f;
+  margin-left:3px; letter-spacing:0; vertical-align:1.5px; }
+html[data-theme="dark"] /* 单位：抬到数字视觉中线，颜色压到中灰——原来的 #b9beb9 在 8.5px 下等于消失 */
+.spec .v em{ font-style:normal; font-size:13px; font-weight:700; color:#8b948c;
+  margin-left:3px; letter-spacing:0; vertical-align:1.5px; }
+/* 单位：抬到数字视觉中线，颜色压到中灰——原来的 #b9beb9 在 8.5px 下等于消失 */
+.spec .v em{ font-style:normal; font-size:13px; font-weight:700; color:#8f968f;
+  margin-left:3px; letter-spacing:0; vertical-align:1.5px; }
+/* 右侧数据列 */
+.rows{ -webkit-flex:1 1 auto; flex:1 1 auto; min-width:0;
+  display:-webkit-flex; display:flex; -webkit-flex-direction:column; flex-direction:column; }
+.rrow{ -webkit-flex:1 1 0; flex:1 1 0; min-height:0;
+  display:-webkit-flex; display:flex; -webkit-flex-direction:column; flex-direction:column;
+  -webkit-justify-content:center; justify-content:center;
+  padding:0 14px; border-top:1px solid #f0f1ee; }
+html[data-theme="dark"] .rrow{ -webkit-flex:1 1 0; flex:1 1 0; min-height:0;
+  display:-webkit-flex; display:flex; -webkit-flex-direction:column; flex-direction:column;
+  -webkit-justify-content:center; justify-content:center;
+  padding:0 14px; border-top:1px solid #1c221f; }
+.rrow{ -webkit-flex:1 1 0; flex:1 1 0; min-height:0;
+  display:-webkit-flex; display:flex; -webkit-flex-direction:column; flex-direction:column;
+  -webkit-justify-content:center; justify-content:center;
+  padding:0 14px; border-top:1px solid #f0f1ee; }
+.rrow:first-child{ border-top:0; }
+.rhd{ display:-webkit-flex; display:flex; -webkit-align-items:baseline; align-items:baseline;
+  -webkit-justify-content:space-between; justify-content:space-between; margin-bottom:6px; }
+.lbl{ display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; font-size:9px; font-weight:700; letter-spacing:0.6px; color:#79807a; }
+html[data-theme="dark"] .lbl{ display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; font-size:9px; font-weight:700; letter-spacing:0.6px; color:#97a09a; }
+.lbl{ display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; font-size:9px; font-weight:700; letter-spacing:0.6px; color:#79807a; }
+.ico{ width:11px; height:11px; -webkit-flex:0 0 11px; flex:0 0 11px; fill:none;
+  stroke:#8f968f; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+html[data-theme="dark"] .ico{ width:11px; height:11px; -webkit-flex:0 0 11px; flex:0 0 11px; fill:none;
+  stroke:#8b948c; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.ico{ width:11px; height:11px; -webkit-flex:0 0 11px; flex:0 0 11px; fill:none;
+  stroke:#8f968f; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.val{ font:700 12px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#101312; letter-spacing:0.2px;
+  font-variant-numeric:tabular-nums; white-space:nowrap; transition:color .4s; }
+html[data-theme="dark"] .val{ font:700 12px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#e9eeea; letter-spacing:0.2px;
+  font-variant-numeric:tabular-nums; white-space:nowrap; transition:color .4s; }
+.val{ font:700 12px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#101312; letter-spacing:0.2px;
+  font-variant-numeric:tabular-nums; white-space:nowrap; transition:color .4s; }
+.val.hot{ color:#d63b2f; }
+html[data-theme="dark"] .val.hot{ color:#e2564a; }
+.val.hot{ color:#d63b2f; }
+.clock, .host, .spec .v, .val, .netvals, .subv,
+.core .cv, .core .cn, .dk .n, .dk .m, .sbnum, .sbflip span{
+  font-variant-numeric:tabular-nums; }
+.val.hot u{ color:rgba(193,84,63,0.55); }
+html[data-theme="dark"] .val.hot u{ color:rgba(226,86,74,0.78); }
+.val.hot u{ color:rgba(193,84,63,0.55); }
+.val u{ text-decoration:none; font-size:9px; font-weight:700; color:#8f968f;
+  margin-left:2px; vertical-align:1px; }
+html[data-theme="dark"] .val u{ text-decoration:none; font-size:9px; font-weight:700; color:#8b948c;
+  margin-left:2px; vertical-align:1px; }
+.val u{ text-decoration:none; font-size:9px; font-weight:700; color:#8f968f;
+  margin-left:2px; vertical-align:1px; }
+.dual{ display:-webkit-flex; display:flex; }
+.dual .col{ margin-right:14px; }
+.dual .col:last-child{ margin-right:0; }
+.dual .col{ -webkit-flex:1 1 0; flex:1 1 0; min-width:0; }
+.dual .col .rhd{ margin-bottom:5px; }
+.dual .col .lbl{ letter-spacing:0.4px; }
+.vsep{ -webkit-flex:0 0 1px; flex:0 0 1px; background:#f0f1ee; }
+html[data-theme="dark"] .vsep{ -webkit-flex:0 0 1px; flex:0 0 1px; background:#1c221f; }
+.vsep{ -webkit-flex:0 0 1px; flex:0 0 1px; background:#f0f1ee; }
+/* 连续刻线轨：单一青玉，85% 处一根陶土红线刻度 */
+.rail{ position:relative; height:9px; border-radius:5px; background:#ecede9; }
+html[data-theme="dark"] /* 连续刻线轨：单一青玉，85% 处一根陶土红线刻度 */
+.rail{ position:relative; height:9px; border-radius:5px; background:#242b27; }
+/* 连续刻线轨：单一青玉，85% 处一根陶土红线刻度 */
+.rail{ position:relative; height:9px; border-radius:5px; background:#ecede9; }
+.rail > i{ display:block; height:100%; width:0%; border-radius:5px;
+  background:linear-gradient(90deg, #3f9e6a, #0b6139);
+  transition:width .8s cubic-bezier(.2,.8,.2,1), background .5s; }
+html[data-theme="dark"] .rail > i{ display:block; height:100%; width:0%; border-radius:5px;
+  background:linear-gradient(90deg, #62c795, #2a9563);
+  transition:width .8s cubic-bezier(.2,.8,.2,1), background .5s; }
+.rail > i{ display:block; height:100%; width:0%; border-radius:5px;
+  background:linear-gradient(90deg, #3f9e6a, #0b6139);
+  transition:width .8s cubic-bezier(.2,.8,.2,1), background .5s; }
+body.boot .rail > i{ transition:none; }
+/* 起步自检期间由 GSAP 直接控制宽度，CSS 过渡必须让位 */
+body.race .rail > i{ transition:none; }
+.rail.thin{ height:4px; border-radius:2px; }
+.rail.thin > i{ border-radius:2px; }
+/* 机械刻度（每 10% 一根） */
+.ruler{ height:4px; margin-top:3px;
+  background-image:linear-gradient(90deg, #e0e2dd 0, #e0e2dd 1px, transparent 1px);
+  background-size:10% 100%; background-repeat:repeat-x; }
+html[data-theme="dark"] /* 机械刻度（每 10% 一根） */
+.ruler{ height:4px; margin-top:3px;
+  background-image:linear-gradient(90deg, #262e29 0, #262e29 1px, transparent 1px);
+  background-size:10% 100%; background-repeat:repeat-x; }
+/* 机械刻度（每 10% 一根） */
+.ruler{ height:4px; margin-top:3px;
+  background-image:linear-gradient(90deg, #e0e2dd 0, #e0e2dd 1px, transparent 1px);
+  background-size:10% 100%; background-repeat:repeat-x; }
+/* 分段储格（燃料表） */
+.cells{ display:-webkit-flex; display:flex; height:10px; }
+.cells i{ margin-right:2px; }
+.cells i:last-child{ margin-right:0; }
+.cells i{ -webkit-flex:1 1 0; flex:1 1 0; border-radius:2px; background:#ecede9;
+  transition:background .4s; }
+html[data-theme="dark"] .cells i{ -webkit-flex:1 1 0; flex:1 1 0; border-radius:2px; background:#242b27;
+  transition:background .4s; }
+.cells i{ -webkit-flex:1 1 0; flex:1 1 0; border-radius:2px; background:#ecede9;
+  transition:background .4s; }
+.cells i.on.lv1{ background:linear-gradient(180deg,#4aa877,#0f7444); }
+html[data-theme="dark"] .cells i.on.lv1{ background:linear-gradient(180deg,#57c48c,#1e9a5f); }
+.cells i.on.lv1{ background:linear-gradient(180deg,#4aa877,#0f7444); }
+.cells i.on.lv2{ background:linear-gradient(180deg,#e8c766,#c19a1f); }
+html[data-theme="dark"] .cells i.on.lv2{ background:linear-gradient(180deg,#e8c766,#cfa42a); }
+.cells i.on.lv2{ background:linear-gradient(180deg,#e8c766,#c19a1f); }
+.cells i.on.lv3{ background:linear-gradient(180deg,#efa856,#d0720f); }
+html[data-theme="dark"] .cells i.on.lv3{ background:linear-gradient(180deg,#efa856,#e07d16); }
+.cells i.on.lv3{ background:linear-gradient(180deg,#efa856,#d0720f); }
+.cells i.on.lv4{ background:linear-gradient(180deg,#e8796c,#c92f22); }
+html[data-theme="dark"] .cells i.on.lv4{ background:linear-gradient(180deg,#e8796c,#d63b2f); }
+.cells i.on.lv4{ background:linear-gradient(180deg,#e8796c,#c92f22); }
+.swaprow{ display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; margin-top:7px; }
+.swaprow .sub{ font-size:8.5px; letter-spacing:0.8px; color:#b9beb9; }
+html[data-theme="dark"] .swaprow .sub{ font-size:8.5px; letter-spacing:0.8px; color:#6b746d; }
+.swaprow .sub{ font-size:8.5px; letter-spacing:0.8px; color:#b9beb9; }
+.swaprow .rail{ -webkit-flex:1 1 auto; flex:1 1 auto; }
+.swaprow .subv{ font:700 8.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#8f968f; width:32px; text-align:right; }
+html[data-theme="dark"] .swaprow .subv{ font:700 8.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#8b948c; width:32px; text-align:right; }
+.swaprow .subv{ font:700 8.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#8f968f; width:32px; text-align:right; }
+#gnet{ display:block; }
+.netvals{ display:-webkit-flex; display:flex; font:700 10.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif;
+  font-variant-numeric:tabular-nums; }
+html[data-theme="dark"] .netvals{ display:-webkit-flex; display:flex; font:700 10.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif;
+  font-variant-numeric:tabular-nums; }
+.netvals{ display:-webkit-flex; display:flex; font:700 10.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif;
+  font-variant-numeric:tabular-nums; }
+.netvals .dn{ color:#12804a; }
+html[data-theme="dark"] .netvals .dn{ color:#45b47f; }
+.netvals .dn{ color:#12804a; }
+.netvals .upv{ color:#4a514b; }
+html[data-theme="dark"] .netvals .upv{ color:#9ba49d; }
+.netvals .upv{ color:#4a514b; }
+.netvals u{ text-decoration:none; font-size:8px; font-weight:600; color:#b9beb9; }
+html[data-theme="dark"] .netvals u{ text-decoration:none; font-size:8px; font-weight:600; color:#6b746d; }
+.netvals u{ text-decoration:none; font-size:8px; font-weight:600; color:#b9beb9; }
+/* 卫星小表：GPU */
+.sat{ -webkit-flex:0 0 172px; flex:0 0 172px;
+  display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center;
+  -webkit-justify-content:center; justify-content:center;
+  border-left:1px solid #f0f1ee;
+  background:linear-gradient(180deg, #fcfcfb 0%, #f6f7f5 100%); }
+html[data-theme="dark"] /* 卫星小表：GPU */
+.sat{ -webkit-flex:0 0 172px; flex:0 0 172px;
+  display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center;
+  -webkit-justify-content:center; justify-content:center;
+  border-left:1px solid #1c221f;
+  background:linear-gradient(180deg, #131816 0%, #111614 100%); }
+/* 卫星小表：GPU */
+.sat{ -webkit-flex:0 0 172px; flex:0 0 172px;
+  display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center;
+  -webkit-justify-content:center; justify-content:center;
+  border-left:1px solid #f0f1ee;
+  background:linear-gradient(180deg, #fcfcfb 0%, #f6f7f5 100%); }
+#ggpu{ display:block; }
+/* ══════════════════════════════════════════════
+   底部：核心 / 磁盘
+   ══════════════════════════════════════════════ */
+.rail-bar{
+  -webkit-flex:0 0 90px; flex:0 0 90px;
+  display:-webkit-flex; display:flex;
+  background:#ffffff; border:1px solid #e7e8e4; border-radius:16px; overflow:hidden;
+  box-shadow:0 1px 1px rgba(28,36,32,0.035), 0 20px 36px -28px rgba(28,36,32,0.55),
+           inset 0 1px 0 #ffffff;
+}
+html[data-theme="dark"] /* ══════════════════════════════════════════════
+   底部：核心 / 磁盘
+   ══════════════════════════════════════════════ */
+.rail-bar{
+  -webkit-flex:0 0 90px; flex:0 0 90px;
+  display:-webkit-flex; display:flex;
+  background:#161c19; border:1px solid #242b27; border-radius:16px; overflow:hidden;
+  box-shadow:0 1px 2px rgba(0,0,0,0.55), 0 26px 44px -30px #000000,
+           inset 0 1px 0 rgba(255,255,255,0.05);
+}
+/* ══════════════════════════════════════════════
+   底部：核心 / 磁盘
+   ══════════════════════════════════════════════ */
+.rail-bar{
+  -webkit-flex:0 0 90px; flex:0 0 90px;
+  display:-webkit-flex; display:flex;
+  background:#ffffff; border:1px solid #e7e8e4; border-radius:16px; overflow:hidden;
+  box-shadow:0 1px 1px rgba(28,36,32,0.035), 0 20px 36px -28px rgba(28,36,32,0.55),
+           inset 0 1px 0 #ffffff;
+}
+.seg{ padding:9px 14px 8px; min-width:0; }
+.seg.cores{ -webkit-flex:1.05 1 0; flex:1.05 1 0; border-right:1px solid #f0f1ee; }
+html[data-theme="dark"] .seg.cores{ -webkit-flex:1.05 1 0; flex:1.05 1 0; border-right:1px solid #1c221f; }
+.seg.cores{ -webkit-flex:1.05 1 0; flex:1.05 1 0; border-right:1px solid #f0f1ee; }
+.seg.disks{ -webkit-flex:1 1 0; flex:1 1 0; }
+.seghd{ display:-webkit-flex; display:flex; -webkit-align-items:baseline; align-items:baseline;
+  -webkit-justify-content:space-between; justify-content:space-between; margin-bottom:8px; }
+.sub{ font-size:8px; letter-spacing:0.8px; color:#b9beb9; }
+html[data-theme="dark"] .sub{ font-size:8px; letter-spacing:0.8px; color:#6b746d; }
+.sub{ font-size:8px; letter-spacing:0.8px; color:#b9beb9; }
+.corewrap{ display:-webkit-flex; display:flex; -webkit-flex-direction:column; flex-direction:column;
+  -webkit-flex-wrap:wrap; flex-wrap:wrap; height:35px; }
+.core{ height:13px; width:calc((100% - 80px) / 6); display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; min-width:0; }
+.core .cn{ font:700 7.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#b9beb9; -webkit-flex:0 0 13px; flex:0 0 13px; }
+html[data-theme="dark"] .core .cn{ font:700 7.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#6b746d; -webkit-flex:0 0 13px; flex:0 0 13px; }
+.core .cn{ font:700 7.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#b9beb9; -webkit-flex:0 0 13px; flex:0 0 13px; }
+.core .rail{ -webkit-flex:1 1 auto; flex:1 1 auto; height:7px; border-radius:4px; }
+.core .rail > i{ border-radius:4px; transition:width .5s cubic-bezier(.2,.8,.2,1), background .4s; }
+.core .cv.hot{ color:#d63b2f; }
+html[data-theme="dark"] .core .cv.hot{ color:#e2564a; }
+.core .cv.hot{ color:#d63b2f; }
+.core .cv{ font:700 8.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#4a514b; -webkit-flex:0 0 24px; flex:0 0 24px;
+  text-align:right; font-variant-numeric:tabular-nums; }
+html[data-theme="dark"] .core .cv{ font:700 8.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#9ba49d; -webkit-flex:0 0 24px; flex:0 0 24px;
+  text-align:right; font-variant-numeric:tabular-nums; }
+.core .cv{ font:700 8.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#4a514b; -webkit-flex:0 0 24px; flex:0 0 24px;
+  text-align:right; font-variant-numeric:tabular-nums; }
+.dkwrap{ display:-webkit-flex; display:flex; -webkit-flex-direction:column; flex-direction:column; }
+.dk{ display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; }
+.dk .m{ font:700 9px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#3c4541; -webkit-flex:0 0 15px; flex:0 0 15px; }
+html[data-theme="dark"] .dk .m{ font:700 9px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#b8c1ba; -webkit-flex:0 0 15px; flex:0 0 15px; }
+.dk .m{ font:700 9px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#3c4541; -webkit-flex:0 0 15px; flex:0 0 15px; }
+.dk .rail{ -webkit-flex:1 1 auto; flex:1 1 auto; height:7px; border-radius:4px; }
+.dk .rail > i{ border-radius:4px; }
+.dk .n.nhot{ color:#d63b2f; }
+html[data-theme="dark"] .dk .n.nhot{ color:#e2564a; }
+.dk .n.nhot{ color:#d63b2f; }
+.dk .n{ font:600 8px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#8f968f; -webkit-flex:0 0 92px; flex:0 0 92px;
+  text-align:right; font-variant-numeric:tabular-nums; }
+html[data-theme="dark"] .dk .n{ font:600 8px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#8b948c; -webkit-flex:0 0 92px; flex:0 0 92px;
+  text-align:right; font-variant-numeric:tabular-nums; }
+.dk .n{ font:600 8px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#8f968f; -webkit-flex:0 0 92px; flex:0 0 92px;
+  text-align:right; font-variant-numeric:tabular-nums; }
+/* 磁盘数字分层：已用与百分比跟着色阶走，总量只是参照物，压灰不加粗 */
+.dk .n b{ font-weight:700; }
+.dk .n .tot{ font-weight:400; color:#6b726b; white-space:nowrap; }
+html[data-theme="dark"] .dk .n .tot{ color:#8b948c; }
+.dk .n .tot{ font-weight:400; color:#6b726b; white-space:nowrap; }
+/* ══════════════════════════════════════════════
+   待机翻页时钟
+   ══════════════════════════════════════════════ */
+#sb{ position:fixed; left:0; top:0; right:0; bottom:0; z-index:999; display:none;
+  background:
+    radial-gradient(ellipse at 12% -8%, rgba(214,240,224,0.32) 0%, rgba(255,255,255,0) 56%),
+    radial-gradient(ellipse at 96% 108%, rgba(240,238,232,0.30) 0%, rgba(255,255,255,0) 52%),
+    linear-gradient(168deg, #ffffff 0%, #f2f4f1 100%); }
+html[data-theme="dark"] /* ══════════════════════════════════════════════
+   待机翻页时钟
+   ══════════════════════════════════════════════ */
+#sb{ position:fixed; left:0; top:0; right:0; bottom:0; z-index:999; display:none;
+  background:
+    radial-gradient(ellipse at 12% -8%, rgba(38,120,80,0.22) 0%, rgba(255,255,255,0) 56%),
+    radial-gradient(ellipse at 96% 108%, rgba(60,80,70,0.18) 0%, rgba(255,255,255,0) 52%),
+    linear-gradient(168deg, #161c19 0%, #0b0f0d 100%); }
+/* ══════════════════════════════════════════════
+   待机翻页时钟
+   ══════════════════════════════════════════════ */
+#sb{ position:fixed; left:0; top:0; right:0; bottom:0; z-index:999; display:none;
+  background:
+    radial-gradient(ellipse at 12% -8%, rgba(214,240,224,0.32) 0%, rgba(255,255,255,0) 56%),
+    radial-gradient(ellipse at 96% 108%, rgba(240,238,232,0.30) 0%, rgba(255,255,255,0) 52%),
+    linear-gradient(168deg, #ffffff 0%, #f2f4f1 100%); }
+.sbwrap{ position:absolute; left:0; right:0; top:50%; text-align:center;
+  -webkit-transform:translateY(-50%); transform:translateY(-50%); }
+#sbclock{ display:inline-block; white-space:nowrap; font-size:0; }
+.sbdigit{ position:relative; display:inline-block; width:62px; height:92px; margin:0 2px;
+  overflow:hidden; background:#ffffff; border:1px solid #e7e8e4; border-radius:12px;
+  vertical-align:top;
+  box-shadow:0 2px 3px rgba(28,36,32,0.04), 0 16px 30px -22px rgba(28,36,32,0.5); }
+html[data-theme="dark"] .sbdigit{ position:relative; display:inline-block; width:62px; height:92px; margin:0 2px;
+  overflow:hidden; background:#161c19; border:1px solid #242b27; border-radius:12px;
+  vertical-align:top;
+  box-shadow:0 2px 3px rgba(0,0,0,0.5), 0 16px 30px -22px #000000; }
+.sbdigit{ position:relative; display:inline-block; width:62px; height:92px; margin:0 2px;
+  overflow:hidden; background:#ffffff; border:1px solid #e7e8e4; border-radius:12px;
+  vertical-align:top;
+  box-shadow:0 2px 3px rgba(28,36,32,0.04), 0 16px 30px -22px rgba(28,36,32,0.5); }
+.sbnum{ display:block; height:92px; line-height:92px; text-align:center;
+  font:700 50px/92px 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#101312; }
+html[data-theme="dark"] .sbnum{ display:block; height:92px; line-height:92px; text-align:center;
+  font:700 50px/92px 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#e9eeea; }
+.sbnum{ display:block; height:92px; line-height:92px; text-align:center;
+  font:700 50px/92px 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#101312; }
+.sbdigit:after{ content:''; position:absolute; left:0; right:0; top:45px; height:1px;
+  background:#f0f1ee; z-index:4; }
+html[data-theme="dark"] .sbdigit:after{ content:''; position:absolute; left:0; right:0; top:45px; height:1px;
+  background:#0b0f0d; z-index:4; }
+.sbdigit:after{ content:''; position:absolute; left:0; right:0; top:45px; height:1px;
+  background:#f0f1ee; z-index:4; }
+.sbflip{ position:absolute; left:0; top:0; width:100%; height:46px; overflow:hidden; z-index:3;
+  background:linear-gradient(180deg, #ffffff, #fcfcfb);
+  -webkit-transform-origin:50% 100%; transform-origin:50% 100%;
+  -webkit-backface-visibility:hidden; backface-visibility:hidden; visibility:hidden; }
+html[data-theme="dark"] .sbflip{ position:absolute; left:0; top:0; width:100%; height:46px; overflow:hidden; z-index:3;
+  background:linear-gradient(180deg, #161c19, #131816);
+  -webkit-transform-origin:50% 100%; transform-origin:50% 100%;
+  -webkit-backface-visibility:hidden; backface-visibility:hidden; visibility:hidden; }
+.sbflip{ position:absolute; left:0; top:0; width:100%; height:46px; overflow:hidden; z-index:3;
+  background:linear-gradient(180deg, #ffffff, #fcfcfb);
+  -webkit-transform-origin:50% 100%; transform-origin:50% 100%;
+  -webkit-backface-visibility:hidden; backface-visibility:hidden; visibility:hidden; }
+.sbflip span{ display:block; height:92px; line-height:92px; text-align:center;
+  font:700 50px/92px 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#101312; }
+html[data-theme="dark"] .sbflip span{ display:block; height:92px; line-height:92px; text-align:center;
+  font:700 50px/92px 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#e9eeea; }
+.sbflip span{ display:block; height:92px; line-height:92px; text-align:center;
+  font:700 50px/92px 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#101312; }
+.sbflipping .sbflip{ visibility:visible; -webkit-animation:sbfp .3s ease-in forwards; animation:sbfp .3s ease-in forwards; }
+@-webkit-keyframes sbfp{0%{-webkit-transform:rotateX(0)}100%{-webkit-transform:rotateX(-90deg)}}
+@keyframes sbfp{0%{transform:rotateX(0)}100%{transform:rotateX(-90deg)}}
+.sbsep{ display:inline-block; width:20px; text-align:center; vertical-align:top;
+  font:700 44px/92px 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#b9beb9; }
+html[data-theme="dark"] .sbsep{ display:inline-block; width:20px; text-align:center; vertical-align:top;
+  font:700 44px/92px 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#6b746d; }
+.sbsep{ display:inline-block; width:20px; text-align:center; vertical-align:top;
+  font:700 44px/92px 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif; color:#b9beb9; }
+.sbdate{ margin-top:26px; font-size:15px; letter-spacing:3px; color:#8f968f; }
+html[data-theme="dark"] .sbdate{ margin-top:26px; font-size:15px; letter-spacing:3px; color:#8b948c; }
+.sbdate{ margin-top:26px; font-size:15px; letter-spacing:3px; color:#8f968f; }
+/* ══════════════════════════════════════════════
+   音乐模式（保持不变）
+   ══════════════════════════════════════════════ */
+#musicp{ position:fixed; top:0; right:0; bottom:0; left:0; z-index:900; display:none; color:#2b2b2b;
+  background:
+    radial-gradient(ellipse at 0% -10%, rgba(255,216,216,0.34) 0%, rgba(255,255,255,0) 30%),
+    radial-gradient(ellipse at 102% 110%, rgba(255,224,224,0.26) 0%, rgba(255,255,255,0) 28%),
+    linear-gradient(180deg, #ffffff 0%, #ffffff 58%, #fffbfb 100%);
+}
+html[data-theme="dark"] /* ══════════════════════════════════════════════
+   音乐模式（保持不变）
+   ══════════════════════════════════════════════ */
+#musicp{ position:fixed; top:0; right:0; bottom:0; left:0; z-index:900; display:none; color:#2b2b2b;
+  background:
+    radial-gradient(ellipse at 0% -10%, rgba(255,216,216,0.34) 0%, rgba(255,255,255,0) 30%),
+    radial-gradient(ellipse at 102% 110%, rgba(255,224,224,0.26) 0%, rgba(255,255,255,0) 28%),
+    linear-gradient(180deg, #ffffff 0%, #ffffff 58%, #fffbfb 100%);
+}
+/* ══════════════════════════════════════════════
+   音乐模式（保持不变）
+   ══════════════════════════════════════════════ */
+#musicp{ position:fixed; top:0; right:0; bottom:0; left:0; z-index:900; display:none; color:#2b2b2b;
+  background:
+    radial-gradient(ellipse at 0% -10%, rgba(255,216,216,0.34) 0%, rgba(255,255,255,0) 30%),
+    radial-gradient(ellipse at 102% 110%, rgba(255,224,224,0.26) 0%, rgba(255,255,255,0) 28%),
+    linear-gradient(180deg, #ffffff 0%, #ffffff 58%, #fffbfb 100%);
+}
+.discwrap{ position:absolute; left:8.5%; top:18.5%; width:313px; height:313px; }
+.disc{ position:absolute; top:0; right:0; bottom:0; left:0; border-radius:50%; overflow:hidden;
+  background:
+    radial-gradient(circle at 32% 22%, rgba(255,255,255,0.24) 0%, rgba(255,255,255,0) 44%),
+    repeating-radial-gradient(circle at 50% 50%, rgba(255,255,255,0.055) 0, rgba(255,255,255,0.055) 2px, rgba(0,0,0,0.26) 3px, rgba(0,0,0,0.26) 8px),
+    linear-gradient(135deg, #232326 0%, #0b0b0c 55%, #2a1114 100%);
+  box-shadow:0 18px 42px rgba(120,15,20,0.26), inset 0 0 0 1px rgba(255,255,255,0.09),
+    inset 0 0 30px rgba(255,255,255,0.05);
+  animation:mdisc 18s linear infinite; }
+#musicp.paused .disc{ animation-play-state:paused; }
+@-webkit-keyframes mdisc{0%{-webkit-transform:rotate(0)}100%{-webkit-transform:rotate(360deg)}}
+@keyframes mdisc{0%{transform:rotate(0)}100%{transform:rotate(360deg)}}
+.disc img{ position:absolute; left:17%; top:17%; width:66%; height:66%; border-radius:50%;
+  object-fit:cover; border:3px solid rgba(255,255,255,0.98); z-index:2;
+  box-shadow:0 6px 20px rgba(0,0,0,0.35); }
+.disc:after{ content:''; position:absolute; left:50%; top:50%; width:6%; height:6%;
+  margin:-3% 0 0 -3%; border-radius:50%; background:#fff; z-index:3;
+  box-shadow:0 0 0 2px rgba(236,65,65,0.5); }
+.mnofallback{ position:absolute; top:17%; right:17%; bottom:17%; left:17%; border-radius:50%; z-index:2;
+  display:flex; align-items:center; justify-content:center; font-size:38px;
+  color:rgba(236,65,65,0.55); letter-spacing:1px;
+  background:linear-gradient(135deg, rgba(255,255,255,0.9) 0%, rgba(255,232,232,0.95) 100%);
+  box-shadow:inset 0 0 18px rgba(255,255,255,0.9); }
+/* 悬浮唱片：音乐页左滑收起（播放中才显示），可拖动，轻点回音乐页 */
+#fdisc{ position:fixed; z-index:850; width:58px; height:58px; display:none; touch-action:none; }
+#fdisc .fd{ position:absolute; top:0; right:0; bottom:0; left:0; border-radius:50%; overflow:hidden;
+  background:
+    repeating-radial-gradient(circle at 50% 50%, rgba(255,255,255,0.055) 0, rgba(255,255,255,0.055) 1px, rgba(0,0,0,0.26) 2px, rgba(0,0,0,0.26) 4px),
+    linear-gradient(135deg, #232326 0%, #0b0b0c 55%, #2a1114 100%);
+  box-shadow:0 6px 16px rgba(60,10,15,0.35), inset 0 0 0 1px rgba(255,255,255,0.12);
+  animation:mdisc 18s linear infinite; }
+#fdisc.paused .fd{ animation-play-state:paused; }
+#fdisc .fd img{ position:absolute; left:19%; top:19%; width:62%; height:62%; border-radius:50%;
+  object-fit:cover; border:2px solid rgba(255,255,255,0.96); display:none; }
+#fdisc .fdfb{ position:absolute; top:19%; right:19%; bottom:19%; left:19%; border-radius:50%; display:flex;
+  align-items:center; justify-content:center; font-size:20px; color:rgba(236,65,65,0.6);
+  background:linear-gradient(135deg, rgba(255,255,255,0.92), rgba(255,232,232,0.95)); }
+#fdisc .fd:after{ content:''; position:absolute; left:50%; top:50%; width:8%; height:8%;
+  margin:-4% 0 0 -4%; border-radius:50%; background:#fff; z-index:3;
+  box-shadow:0 0 0 2px rgba(236,65,65,0.5); }
+.tonearm{ position:absolute; top:-9%; right:-9%; bottom:-9%; left:-9%; width:118%; height:118%; z-index:4; pointer-events:none;
+  -webkit-filter:drop-shadow(0 5px 9px rgba(150,25,30,0.32));
+  filter:drop-shadow(0 5px 9px rgba(150,25,30,0.32)); }
+.mright{ position:absolute; left:43.5%; top:19%; width:52%; bottom:25%;
+  display:flex; flex-direction:column; min-width:0; }
+.mtitle{ font-size:18px; color:#2b2b2b; font-weight:600; letter-spacing:0.3px;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+html[data-theme="dark"] .mtitle{ font-size:18px; color:#2b2b2b; font-weight:600; letter-spacing:0.3px;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.mtitle{ font-size:18px; color:#2b2b2b; font-weight:600; letter-spacing:0.3px;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.martist{ font-size:12px; color:#9a9a9a; margin-top:5px; }
+html[data-theme="dark"] .martist{ font-size:12px; color:#9a9a9a; margin-top:5px; }
+.martist{ font-size:12px; color:#9a9a9a; margin-top:5px; }
+.lyrbox{ -webkit-flex:1; flex:1; overflow:hidden; position:relative; margin-top:12px;
+  -webkit-mask-image:linear-gradient(180deg, rgba(0,0,0,0.05) 0%, #000 20%, #000 80%, rgba(0,0,0,0.05) 100%);
+  mask-image:linear-gradient(180deg, rgba(0,0,0,0.05) 0%, #000 20%, #000 80%, rgba(0,0,0,0.05) 100%); }
+.lyr{ position:absolute; left:0; width:100%; transition:transform .5s cubic-bezier(.22,.61,.36,1); }
+.lyr div{ height:35px; line-height:35px; font-size:16px; color:#9b9b9b;
+  text-align:left; transition:color .3s; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.lyr div.act{ color:#ec4141; font-weight:600; text-decoration:none; }
+html[data-theme="dark"] .lyr div.act{ color:#ec4141; font-weight:600; text-decoration:none; }
+.lyr div.act{ color:#ec4141; font-weight:600; text-decoration:none; }
+/* 逐字（卡拉OK）：没唱到的字是灰的，唱到的变红，正在唱的那个字从左往右擦亮 */
+.lyr div.act .kc{ color:#9a9a9a; }
+html[data-theme="dark"] /* 逐字（卡拉OK）：没唱到的字是灰的，唱到的变红，正在唱的那个字从左往右擦亮 */
+.lyr div.act .kc{ color:#9a9a9a; }
+/* 逐字（卡拉OK）：没唱到的字是灰的，唱到的变红，正在唱的那个字从左往右擦亮 */
+.lyr div.act .kc{ color:#9a9a9a; }
+.lyr div.act .kc.on{ color:#ec4141; }
+html[data-theme="dark"] .lyr div.act .kc.on{ color:#ec4141; }
+.lyr div.act .kc.on{ color:#ec4141; }
+.lyr div.act .kc.cur{
+  background-image:linear-gradient(90deg, #ec4141 0%, #9a9a9a 0%);
+  -webkit-background-clip:text; background-clip:text;
+  -webkit-text-fill-color:transparent; color:transparent; }
+html[data-theme="dark"] .lyr div.act .kc.cur{
+  background-image:linear-gradient(90deg, #ec4141 0%, #9a9a9a 0%);
+  -webkit-background-clip:text; background-clip:text;
+  -webkit-text-fill-color:transparent; color:transparent; }
+.lyr div.act .kc.cur{
+  background-image:linear-gradient(90deg, #ec4141 0%, #9a9a9a 0%);
+  -webkit-background-clip:text; background-clip:text;
+  -webkit-text-fill-color:transparent; color:transparent; }
+@supports not ((-webkit-background-clip:text) or (background-clip:text)){.lyr div.act .kc.cur{ background-image:none; -webkit-text-fill-color:currentColor; color:#ec4141; }}
+@supports not ((-webkit-background-clip:text) or (background-clip:text)){html[data-theme="dark"] .lyr div.act .kc.cur{ background-image:none; -webkit-text-fill-color:currentColor; color:#ec4141; }.lyr div.act .kc.cur{ background-image:none; -webkit-text-fill-color:currentColor; color:#ec4141; }}
+.mviz{ position:absolute; left:9%; right:6%; bottom:14%; height:9%;
+  display:-webkit-flex; display:flex; -webkit-align-items:flex-end; align-items:flex-end; padding:0 2px; pointer-events:none; opacity:0.9;
+  -webkit-mask-image:linear-gradient(90deg, rgba(0,0,0,0) 0%, #000 7%, #000 93%, rgba(0,0,0,0) 100%);
+  mask-image:linear-gradient(90deg, rgba(0,0,0,0) 0%, #000 7%, #000 93%, rgba(0,0,0,0) 100%); }
+.mviz .vz{ -webkit-flex:1; flex:1; min-height:2px; border-radius:2px 2px 0 0;
+  background:linear-gradient(180deg, #de2626 0%, #f1585a 62%, #ffd2d2 100%);
+  -webkit-transform-origin:50% 100%; transform-origin:50% 100%;
+  -webkit-transform:scaleY(0.1); transform:scaleY(0.1); }
+body.nogsap .vz{ -webkit-animation:vz 1s ease-in-out infinite alternate; animation:vz 1s ease-in-out infinite alternate; }
+@-webkit-keyframes vz{0%{-webkit-transform:scaleY(0.12)}100%{-webkit-transform:scaleY(1)}}
+@keyframes vz{0%{transform:scaleY(0.12)}100%{transform:scaleY(1)}}
+#musicp.paused .vz{ -webkit-animation-play-state:paused; animation-play-state:paused; }
+.mctrls{ position:absolute; left:11%; right:8%; bottom:6%; height:4%;
+  display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center;
+  -webkit-justify-content:center; justify-content:center; }
+.mctrls button{ border:0; background:transparent; outline:none; padding:0; cursor:pointer;
+  width:24px; height:24px; display:flex; align-items:center; justify-content:center; }
+.mctrls button svg{ width:17px; height:17px; display:block; fill:#4a4a4a; }
+.mctrls button.small{ width:20px; height:20px; }
+.mctrls button.small svg{ width:16px; height:16px; fill:none; stroke:#4a4a4a; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.mctrls button.small.on svg{ stroke:#ec4141; }
+html[data-theme="dark"] .mctrls button.small.on svg{ stroke:#ec4141; }
+.mctrls button.small.on svg{ stroke:#ec4141; }
+.mctrls button.play{ width:30px; height:30px; border-radius:50%;
+  background:linear-gradient(180deg,#f25858,#e02b2b); box-shadow:0 5px 14px rgba(214,40,40,0.38); }
+.mctrls button.play svg{ width:14px; height:14px; fill:#fff; -webkit-transform:none; transform:none; }
+.mctrls button:hover{ opacity:0.7; }
+.mctrls button:active{ transform:scale(0.94); }
+.mctrls button.on svg{ fill:#ec4141; }
+html[data-theme="dark"] .mctrls button.on svg{ fill:#ec4141; }
+.mctrls button.on svg{ fill:#ec4141; }
+/* 麦克风直通：只有开着才出现的小电平条，用来确认「它确实收到了你的声音」
+   26px 时它看着像个减号（旁边就是静音键），拉到 40px 才像根量表 */
+#miclv{ display:none; -webkit-flex:0 0 40px; flex:0 0 40px; height:4px; align-self:center;
+  background:rgba(74,74,74,0.24); border-radius:2px; overflow:hidden; }
+#miclv i{ display:block; width:0; height:100%; background:#12804a; }
+#miclv.hot i{ background:#d63b2f; }
+html[data-theme="dark"] #miclv{ background:rgba(255,255,255,0.24); }
+/* 挂在电平条自己身上：#musicp 的 className 会被唱片同步那行整段清掉 */
+#miclv.on{ display:block; }
+/* ══ 设置（右上角齿轮）══ */
+/* 设置齿轮：顶栏里「运行 xx」的后面、时钟前面 */
+#btn-set{ border:0; background:transparent; padding:0; opacity:.5;
+  width:20px; height:20px; -webkit-flex:0 0 20px; flex:0 0 20px;
+  -webkit-user-select:none; user-select:none; }
+#btn-set:active{ transform:scale(0.88); }
+#btn-set svg{ width:15px; height:15px; display:block; fill:none;
+  stroke:#101312; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+html[data-theme="dark"] #btn-set svg{ width:15px; height:15px; display:block; fill:none;
+  stroke:#e9eeea; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+#btn-set svg{ width:15px; height:15px; display:block; fill:none;
+  stroke:#101312; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+#setpanel{ position:fixed; top:0; right:0; bottom:0; left:0; z-index:1300; display:none; background:rgba(8,12,10,0.45); }
+/* 横屏铺满：卡片贴着舞台四边（左右各 16、上下各 14），三栏并排，一屏放完不滚动 */
+.setcard{ position:absolute; left:16px; right:16px; top:14px; bottom:14px;
+  display:-webkit-flex; display:flex; -webkit-flex-direction:column; flex-direction:column;
+  overflow-y:auto; background:#fafaf9; color:#101312; border-radius:14px;
+  box-shadow:0 1px 1px rgba(28,36,32,0.035), 0 24px 44px -30px rgba(28,36,32,0.55),
+           inset 0 1px 0 #ffffff; }
+html[data-theme="dark"] .setcard{ background:#0f1311; color:#e9eeea;
+  box-shadow:0 1px 2px rgba(0,0,0,0.55), 0 28px 48px -32px #000000,
+           inset 0 1px 0 rgba(255,255,255,0.05); }
+.setcard::-webkit-scrollbar{ width:0; }
+/* 头部：铺满后暗边只剩 16px，光靠「点外面关闭」在老手机上瞄不准，给一个真的关闭键 */
+.sethead{ -webkit-flex:0 0 auto; flex:0 0 auto;
+  display:-webkit-flex; display:flex; -webkit-align-items:baseline; align-items:baseline;
+  -webkit-justify-content:space-between; justify-content:space-between;
+  position:relative; padding:12px 56px 9px 18px; border-bottom:1px solid #e7e8e4; }
+html[data-theme="dark"] .sethead{ border-bottom:1px solid #242b27; }
+.sethead h3{ margin:0; font-size:15px; font-weight:600; letter-spacing:0.4px; }
+#set-close{ position:absolute; right:12px; top:9px; width:34px; height:34px; border:0;
+  border-radius:10px; background:transparent; color:#8f968f;
+  font:400 24px/32px 'Segoe UI',Roboto,Helvetica,Arial,sans-serif; }
+html[data-theme="dark"] #set-close{ color:#8b948c; }
+#set-close:active{ background:#ecede9; color:#101312; }
+html[data-theme="dark"] #set-close:active{ background:#242b27; color:#e9eeea; }
+/* 三栏：外观+控制 PC / 音乐 / 战绩+自检，栏间一条分隔线 */
+.setcols{ -webkit-flex:1 1 auto; flex:1 1 auto; min-height:0;
+  display:-webkit-flex; display:flex; -webkit-align-items:stretch; align-items:stretch;
+  padding:4px 18px 12px; }
+.setcol{ -webkit-flex:1 1 0; flex:1 1 0; min-width:0; padding:0 15px;
+  display:-webkit-flex; display:flex; -webkit-flex-direction:column; flex-direction:column; }
+.setcol:first-child{ padding-left:0; }
+.setcol:last-child{ padding-right:0; }
+.setcol + .setcol{ border-left:1px solid #e7e8e4; }
+html[data-theme="dark"] .setcol + .setcol{ border-left:1px solid #242b27; }
+.setsec{ font-size:10.5px; color:#6d746d; letter-spacing:1.2px; margin:13px 0 1px; }
+html[data-theme="dark"] .setsec{ color:#9ba49d; }
+.setcol > .setsec:first-child{ margin-top:3px; }
+/* 行高吃掉本栏剩余空间：三栏行数不同，靠拉伸对齐，底部不留空洞 */
+.setrow{ -webkit-flex:1 1 auto; flex:1 1 auto; max-height:72px;
+  display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center;
+  -webkit-justify-content:space-between; justify-content:space-between;
+  min-height:34px; padding:4px 0; border-top:1px solid #e7e8e4; font-size:13px; }
+html[data-theme="dark"] .setrow{ border-top:1px solid #242b27; }
+.setsec + .setrow{ border-top:0; }
+.setseg{ display:-webkit-flex; display:flex; border:1px solid #e7e8e4; border-radius:10px;
+  overflow:hidden; background:#fff; }
+html[data-theme="dark"] .setseg{ border:1px solid #242b27; background:#161c19; }
+.setseg button{ border:0; background:transparent; color:#3c4541; font-size:12.5px;
+  padding:6px 13px; min-height:30px; }
+html[data-theme="dark"] .setseg button{ color:#b8c1ba; }
+.setseg button.on{ background:#12804a; color:#fff; }
+html[data-theme="dark"] .setseg button.on{ background:#45b47f; color:#fff; }
+.setswitch{ width:46px; height:26px; border-radius:13px; border:0; position:relative;
+  background:#dfe1dc; transition:background .18s; }
+html[data-theme="dark"] .setswitch{ background:#2b332e; }
+.setswitch::after{ content:''; position:absolute; top:2px; left:2px; width:22px; height:22px;
+  border-radius:50%; background:#fff; transition:left .18s; box-shadow:0 1px 2px rgba(0,0,0,.25); }
+.setswitch.on{ background:#12804a; }
+html[data-theme="dark"] .setswitch.on{ background:#45b47f; }
+.setswitch.on::after{ left:22px; }
+/* 滑块（逐字提前 / 人声增益）：老 WebView 的默认 range 会退化成一个灰方块，
+   必须 appearance:none + 自己画轨道和圆钮（Chrome 44 认这两个伪元素） */
+#setlead,#setmicg{ -webkit-appearance:none; appearance:none; width:126px; height:22px;
+  background:transparent; vertical-align:middle; }
+#setlead::-webkit-slider-runnable-track,#setmicg::-webkit-slider-runnable-track{ height:6px; border-radius:3px; background:#dfe1dc; }
+#setlead::-webkit-slider-thumb,#setmicg::-webkit-slider-thumb{ -webkit-appearance:none; appearance:none; width:18px; height:18px;
+  margin-top:-6px; border:0; border-radius:50%; background:#12804a; box-shadow:0 1px 2px rgba(0,0,0,.25); }
+html[data-theme="dark"] #setlead::-webkit-slider-runnable-track,html[data-theme="dark"] #setmicg::-webkit-slider-runnable-track{ background:#2b332e; }
+html[data-theme="dark"] #setlead::-webkit-slider-thumb,html[data-theme="dark"] #setmicg::-webkit-slider-thumb{ background:#45b47f; }
+#setleadval,#setmicgval{ display:inline-block; width:46px; text-align:right; color:#3c4541; font-size:12px; }
+html[data-theme="dark"] #setleadval,html[data-theme="dark"] #setmicgval{ color:#b8c1ba; }
+#setlsrc,#setmicst{ color:#6d746d; font-size:12px; white-space:nowrap;
+  overflow:hidden; text-overflow:ellipsis; max-width:150px; }
+html[data-theme="dark"] #setlsrc,html[data-theme="dark"] #setmicst{ color:#9ba49d; }
+/* 战绩/自检：只有最后一个列表撑满栏高，否则两块之间会被平均撑出大空隙 */
+.setcol .sgl{ display:-webkit-flex; display:flex; -webkit-flex-direction:column; flex-direction:column;
+  -webkit-flex:0 0 auto; flex:0 0 auto; }
+.setcol .sgl:last-child{ -webkit-flex:1 1 auto; flex:1 1 auto; }
+.setcol .sgl div{ -webkit-flex:1 1 auto; flex:1 1 auto; max-height:34px; }
+.sethint{ font-size:10.5px; color:#6d746d; }
+html[data-theme="dark"] .sethint{ color:#9ba49d; }
+/* 老 WebView 不认 :focus-visible，点完段控会留一圈系统黄框；换成品牌绿，焦点还在但不抢戏 */
+.setcard :focus{ outline:2px solid #12804a; outline-offset:-2px; }
+html[data-theme="dark"] .setcard :focus{ outline-color:#45b47f; }
+.mtime{ font-size:10px; color:#b0b0b0; font-family:'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif;
+  font-variant-numeric:tabular-nums; min-width:32px; text-align:center; }
+html[data-theme="dark"] .mtime{ font-size:10px; color:#b0b0b0; font-family:'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif;
+  font-variant-numeric:tabular-nums; min-width:32px; text-align:center; }
+.mtime{ font-size:10px; color:#b0b0b0; font-family:'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif;
+  font-variant-numeric:tabular-nums; min-width:32px; text-align:center; }
+.mtime.l{ color:#ec4141; }
+html[data-theme="dark"] .mtime.l{ color:#ec4141; }
+.mtime.l{ color:#ec4141; }
+.mprog{ position:absolute; left:30%; right:30%; bottom:1.6%; height:2px; border-radius:1px;
+  background:rgba(0,0,0,0.09); box-shadow:none; }
+.mprog i{ position:absolute; left:0; top:0; bottom:0; border-radius:1px;
+  background:#ec4141; transition:width .25s linear; }
+html[data-theme="dark"] .mprog i{ position:absolute; left:0; top:0; bottom:0; border-radius:1px;
+  background:#ec4141; transition:width .25s linear; }
+.mprog i{ position:absolute; left:0; top:0; bottom:0; border-radius:1px;
+  background:#ec4141; transition:width .25s linear; }
+.mprog i:after{ content:''; position:absolute; right:-3px; top:50%; width:6px; height:6px; margin-top:-3px;
+  border-radius:50%; background:#ec4141; box-shadow:0 0 0 2px #fff, 0 1px 4px rgba(200,30,30,0.4); }
+html[data-theme="dark"] .mprog i:after{ content:''; position:absolute; right:-3px; top:50%; width:6px; height:6px; margin-top:-3px;
+  border-radius:50%; background:#ec4141; box-shadow:0 0 0 2px #fff, 0 1px 4px rgba(200,30,30,0.4); }
+.mprog i:after{ content:''; position:absolute; right:-3px; top:50%; width:6px; height:6px; margin-top:-3px;
+  border-radius:50%; background:#ec4141; box-shadow:0 0 0 2px #fff, 0 1px 4px rgba(200,30,30,0.4); }
+:focus-visible{ outline:2px solid #ec4141; outline-offset:2px; }
+html[data-theme="dark"] :focus-visible{ outline:2px solid #ec4141; outline-offset:2px; }
+:focus-visible{ outline:2px solid #ec4141; outline-offset:2px; }
+@media (prefers-reduced-motion: reduce){#musicp .disc, #musicp .vz{ animation:none !important; }}
+/* ══ 报警（功能 C）：顶部红条 + 整屏红框闪三下 + 震动 ══ */
+/* 报警条：接管顶栏左边那段（机器名/在线/运行），到齿轮前收口，时钟齿轮都不受影响。
+   高度顶满 46px 是因为老手机上十几个像素的叉根本瞄不准，而且整条都是关闭按钮 */
+#alert{ position:absolute; left:0; right:604px; top:6px; z-index:1400; display:none;
+  height:46px; padding:0 48px 0 14px;
+  font:700 13px/46px 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif;
+  color:#fff; background:linear-gradient(90deg,#c92f22 0%,#ec4141 100%);
+  border-radius:0 14px 14px 0; -webkit-tap-highlight-color:rgba(255,255,255,.32); }
+#alert.on{ display:block; }
+body.alerton .hd > .mark, body.alerton .hd > .host, body.alerton .hd > .pill,
+body.alerton .hd > .up{ visibility:hidden; }
+#alertx{ position:absolute; right:6px; top:50%; height:34px; margin-top:-17px; width:40px;
+  text-align:center; line-height:34px; font-size:24px; font-weight:400; opacity:.9; }
+html[data-theme="dark"] #alert{ color:#fff2f0; background:linear-gradient(90deg,#a91d13 0%,#e2564a 100%); }
+html[data-theme="dark"] #alert.on{ color:#fff2f0; background:linear-gradient(90deg,#a91d13 0%,#e2564a 100%); }
+body.alarm #stage{ -webkit-animation:alarmpulse .85s ease-in-out 3; animation:alarmpulse .85s ease-in-out 3; }
+@-webkit-keyframes alarmpulse{0%,100%{-webkit-box-shadow:none}50%{-webkit-box-shadow:inset 0 0 0 3px rgba(236,65,65,0.92)}}
+@keyframes alarmpulse{0%,100%{box-shadow:none}50%{box-shadow:inset 0 0 0 3px rgba(236,65,65,0.92)}}
+/* ══ 近 5 分钟曲线（功能 E）：贴在 spec 列底部，宽度由 JS 按列宽设 ══ */
+.spec .s.spark{ padding-bottom:2px; border-bottom:0; }
+.spec .s.spark .k{ margin-bottom:4px; }
+/* ══ 战绩 / 自检列表（功能 D、F）══ */
+.sgl{ margin:2px 0 3px; font-size:11px; color:#6b726b; }
+.sgl div{ display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center;
+  -webkit-justify-content:space-between; justify-content:space-between; padding:3px 0; border-bottom:1px solid #f0f1ee; }
+.sgl b{ font-weight:700; color:#101312; font-variant-numeric:tabular-nums; }
+.sgl .st{ display:inline-block; width:6px; height:6px; border-radius:50%; background:#4aa877; margin-right:5px; }
+.sgl .st.warn{ background:#efa856; }
+.sgl .st.off{ background:#e8796c; }
+html[data-theme="dark"] .sgl{ color:#97a09a; }
+html[data-theme="dark"] .sgl div{ border-bottom:1px solid #1c221f; }
+html[data-theme="dark"] .sgl b{ color:#e9eeea; }
+html[data-theme="dark"] .sgl .st.off{ background:#e2564a; }
+.pwnote{ margin:3px 0 4px; font-size:11px; line-height:1.45; color:#b06a5a; }
+html[data-theme="dark"] .pwnote{ color:#e08a7a; }
+.settok{ width:122px; padding:5px 8px; font-size:12px; border:1px solid #e7e8e4; border-radius:8px;
+  background:#fff; color:#101312; }
+html[data-theme="dark"] .settok{ border:1px solid #2b332e; background:#161c19; color:#e9eeea; }
+/* 游戏页固定深色沉浸风（海报是深色艺术图，浅色皮肤会糊），不随主题切换 */
+/* ==CAL-START== */
+/* ══ 960×432 校准层：按参考版截图(1080×486 → ×0.889)逐项对位 ══
+   只写与主题无关的尺寸/间距；颜色沿用已扁平化的明暗两套规则。
+   Chrome 44 无 flex gap，间距一律用 margin。 */
+/* ── 顶栏：0→55 ── */
+#stage#stage{ padding:10px 10px 12px; }
+#stage .hd{ -webkit-flex:0 0 38px; flex:0 0 38px; padding:0 3px; }
+#stage .hd .mark{ width:4px; height:18px; margin-right:9px; }
+#stage .hd{ margin-bottom:7px; }
+#stage .bezel{ margin-bottom:7px; }
+#stage .host{ font-size:15px; letter-spacing:0.3px; }
+#stage .pill{ margin-left:9px; height:23px; padding:0 11px; border-radius:12px;
+  font-size:12px; font-weight:700; letter-spacing:1px; }
+#stage .pill .dot{ margin-right:7px; width:6px; height:6px; }
+#stage .up{ margin-left:18px; font-size:12px; letter-spacing:1px; padding-left:0; border-left:0; }
+#btn-set#btn-set{ margin-left:12px; width:22px; height:22px; -webkit-flex-basis:22px; flex-basis:22px; }
+#btn-set#btn-set svg{ width:18px; height:18px; }
+#stage .clock{ font-size:32px; letter-spacing:0.5px; }
+/* ── 主面板：55→306 (251) ── */
+#stage .hero{ padding:0 10px 0 14px; }
+#stage .spec{ margin-left:6px; }
+#stage .mviz > *{ margin-right:2px; }
+#stage .mctrls button{ margin:0 7px; }
+#stage .dkwrap > .dk + .dk{ margin-top:8px; }
+#stage .spec .s{ padding:6px 0 6px 2px; }
+#stage .spec .k{ font-size:12px; font-weight:500; letter-spacing:0.8px; }
+#stage .spec .v{ font-size:20px; margin-top:4px; }
+#stage .spec .v em{ font-size:15px; }
+#stage .rows{ -webkit-flex:0 0 320px; flex:0 0 320px; }
+#stage .sat{ -webkit-flex:0 0 207px; flex:0 0 207px; }
+#stage .rrow{ padding:0 17px; }
+#stage .rrow:nth-child(1){ -webkit-flex:0 0 81px; flex:0 0 81px; }
+#stage .rrow:nth-child(2){ -webkit-flex:0 0 89px; flex:0 0 89px; }
+#stage .rrow:nth-child(3){ -webkit-flex:0 0 81px; flex:0 0 81px; }
+#stage .rhd{ margin-bottom:8px; }
+#stage .lbl{ font-size:12.5px; font-weight:700; letter-spacing:0.5px; }
+#stage .ico{ margin-right:6px; width:14px; height:14px; }
+#stage .val{ font-size:15px; }
+#stage .val u{ font-size:10px; }
+#stage .rail{ height:12px; border-radius:6px; }
+#stage .rail > i{ border-radius:6px; }
+#stage .ruler{ display:none; }
+/* CPU / GPU 负载条 → 参考版的分段胶囊 */
+#cpubar#cpubar, #gpubar#gpubar{
+  -webkit-mask-image:repeating-linear-gradient(90deg, #000 0, #000 18px, transparent 18px 21px);
+  mask-image:repeating-linear-gradient(90deg, #000 0, #000 18px, transparent 18px 21px);
+}
+#stage .cells{ height:12.5px; }
+#stage .cells i{ margin-right:3px; border-radius:3px; }
+#stage .swaprow{ margin-top:8px; }
+#stage .swaprow .sub{ margin-right:8px; font-size:11px; letter-spacing:1px; }
+#stage .swaprow .rail{ margin-right:8px; }
+#stage .swaprow .subv{ width:46px; font-size:12px; }
+#stage .netvals{ font-size:12.5px; }
+#stage .netvals .dn{ margin-right:14px; }
+#stage .netvals .upv{ margin-right:8px; }
+#stage .netvals u{ font-size:9.5px; }
+/* ── 底栏：313→420 (107) ── */
+#stage .rail-bar{ -webkit-flex:0 0 107px; flex:0 0 107px; border-radius:18px; }
+#stage .seg{ padding:12px 18px; }
+#stage .seghd{ height:14px; line-height:14px; margin-bottom:6px;
+  -webkit-align-items:center; align-items:center; }
+#stage .seghd .lbl{ font-size:12.5px; }
+#stage .sub{ font-size:11px; letter-spacing:1px; }
+/* 核心：3 列 × 4 行（12 线程），行主序；列数/行高由脚本按线程数写入 */
+#stage .corewrap{ height:59px; }
+#stage .core{ height:14.75px; width:calc((100% - 48px) / 3); }
+#stage .core .cn{ font-size:11px; -webkit-flex-basis:18px; flex-basis:18px; margin-right:5px; }
+#stage .core .rail{ height:7px; margin-right:8px; }
+#stage .core .cv{ font-size:11.5px; -webkit-flex-basis:30px; flex-basis:30px; }
+/* 磁盘：两行间距 22，条 9 高；数值宽度 112 → 条宽约 275（同参考版） */
+#stage .dkwrap{ margin-top:6px; }
+#stage .dk{ height:22px; }
+#stage .dk .m{ font-size:12px; -webkit-flex-basis:20px; flex-basis:20px; margin-right:9px; }
+#stage .dk .rail{ height:9px; border-radius:5px; margin-right:12px; }
+#stage .dk .rail > i{ border-radius:5px; }
+#stage .dk .n{ font:700 11.5px/1 'Segoe UI',Roboto,'Noto Sans SC','PingFang SC','Microsoft YaHei',Helvetica,Arial,sans-serif;
+  -webkit-flex-basis:112px; flex-basis:112px; white-space:nowrap; }
+/* ==CAL-END== */
+
+/* ==MUSIC-START== */
+/* ══ 音乐页布局：960×540 铺开，右半边不再空着，底部控制区放大 ══
+   只覆盖尺寸/间距，主题色沿用原样式。 */
+/* 背景：暖红渐变 + 柔光，替掉原来的大白底（静态，不加动画） */
+#musicp#musicp{
+  background:
+    radial-gradient(ellipse at 10% 4%, rgba(236,65,65,0.24) 0%, rgba(236,65,65,0) 38%),
+    radial-gradient(circle at 26% 46%, rgba(236,65,65,0.12) 0%, rgba(236,65,65,0) 32%),
+    radial-gradient(ellipse at 92% 96%, rgba(255,128,110,0.24) 0%, rgba(255,128,110,0) 42%),
+    linear-gradient(155deg, #fff6f4 0%, #fdeaea 46%, #f6dcda 100%);
+}
+#musicp#musicp .discwrap{ left:8%; top:14%; width:290px; height:290px; }
+#musicp#musicp .mright{ left:50%; top:15%; width:40%; bottom:26%; }
+#musicp#musicp .mtitle{ font-size:30px; line-height:1.15; }
+#musicp#musicp .martist{ font-size:15px; margin-top:8px; }
+#musicp#musicp .lyrbox{ margin-top:18px; }
+#musicp#musicp .lyr div{ height:44px; line-height:44px; font-size:21px; }
+#musicp#musicp .tonearm{ width:105%; height:105%; top:-2.5%; right:-2.5%; bottom:-2.5%; left:-2.5%; }
+#musicp#musicp .mviz{ left:5%; right:5%; bottom:15%; height:9%;
+  -webkit-justify-content:center; justify-content:center; }
+/* 小格子灯柱：不画常驻底格，只显示内层 <i> 随节奏点亮的亮红小格。
+   固定 14px 宽 + 6px 间距，保持总宽基本不变；老安卓 36 根。 */
+#musicp#musicp .mviz .vz{
+  position:relative; height:100%; width:14px; min-width:14px; overflow:hidden; border-radius:1px;
+  -webkit-flex:0 0 14px; flex:0 0 14px; margin-right:6px;
+  -webkit-transform:none !important; transform:none !important;
+  background:none;
+}
+#musicp#musicp .mviz .vz:last-child{ margin-right:0; }
+#musicp#musicp .mviz .vz i{
+  position:absolute; left:0; right:0; bottom:0; height:0%; display:block;
+  background:repeating-linear-gradient(to top,
+    #ec4141 0px, #ec4141 3px, rgba(255,255,255,0) 3px, rgba(255,255,255,0) 5px);
+}
+#musicp#musicp .mctrls{ left:5%; right:5%; bottom:6%; height:7%; }
+#musicp#musicp .mctrls button{ width:34px; height:34px; margin:0 11px; }
+#musicp#musicp .mctrls button svg{ width:22px; height:22px; }
+#musicp#musicp .mctrls button.small{ width:28px; height:28px; }
+#musicp#musicp .mctrls button.small svg{ width:20px; height:20px; }
+#musicp#musicp .mctrls button.play{ width:48px; height:48px; }
+#musicp#musicp .mctrls button.play svg{ width:20px; height:20px; }
+#musicp#musicp .mtime{ font-size:13px; min-width:44px; margin:0 10px; }
+#musicp#musicp .mprog{ left:8%; right:8%; bottom:2.5%; height:4px; border-radius:2px; }
+#musicp#musicp .mprog i{ border-radius:2px; }
+#musicp#musicp .mprog i:after{ width:8px; height:8px; margin-top:-4px; }
+/* ==MUSIC-END== */
+/* ==PERF-START== */
+/* 老安卓（Chrome 44 及以下）：关掉持续重绘的特效，保住帧率 */
+/* 唱片旋转保留（用户要看到转动），只去掉高成本阴影并放慢转速 */
+body.olddroid #musicp .disc{ box-shadow:none !important;
+  -webkit-animation-duration:24s !important; animation-duration:24s !important; }
+body.olddroid #musicp .tonearm{ -webkit-filter:none !important; filter:none !important; }
+/* 停掉 CSS 假动画：柱子高度由服务端真实频谱驱动，手机只做 20 次赋值/帧 */
+body.olddroid #musicp .mviz .vz{ -webkit-animation:none !important; animation:none !important; }
+body.olddroid #musicp .lyrbox{ -webkit-mask-image:none !important; mask-image:none !important; }
+body.olddroid #musicp .mprog i{ transition:none !important; }
+body.olddroid #stage .bezel, body.olddroid #stage .rail-bar{ box-shadow:none !important; }
+/* 报警红框：整层 box-shadow 补间在 Adreno 3xx 上要重绘 960×540，改成常亮一圈就够 */
+body.olddroid.alarm #stage{ -webkit-animation:none !important; animation:none !important;
+  box-shadow:inset 0 0 0 3px rgba(236,65,65,0.9) !important; }
+/* ==PERF-END== */
+/* ==GAME-START== */
+/* ══ 游戏模式页 v2：海报做沉浸背景，信息紧凑排布 ══
+   兼容 Chrome 44：不用 gap / inset / CSS 变量 / 常驻动画，
+   只在数据推送时改文本和柱高，老手机开销极低。 */
+#gamep#gamep{
+  position:fixed; top:0; left:0; right:0; bottom:0; z-index:950; display:none;
+  background:
+    radial-gradient(ellipse at 20% 0%, rgba(96,150,255,0.22) 0%, rgba(0,0,0,0) 48%),
+    linear-gradient(160deg, #151d31 0%, #1f2b4a 52%, #121a2b 100%);
+  color:#eaf1ff;
+  font-family:'Segoe UI','Microsoft Yahei','PingFang SC',sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+
+/* ── 海报背景：提亮到 0.72，整页主要光源就是它；信息区靠底部遮罩垫底保可读 ── */
+#gamep#gamep .gpwall{
+  position:absolute; top:0; left:0; right:0; bottom:0;
+  background-size:cover; background-position:center 22%; background-repeat:no-repeat;
+  opacity:0.72;
+}
+/* 上清下黑：顶栏只留薄雾护字 → 中段完全透出海报 → 数据格起（56%）快速压黑 */
+#gamep#gamep .gpshade{
+  position:absolute; top:0; left:0; right:0; bottom:0;
+  background:linear-gradient(180deg,
+    rgba(8,12,24,0.30) 0%, rgba(8,12,24,0.04) 26%,
+    rgba(8,12,24,0.08) 46%, rgba(8,12,24,0.34) 56%,
+    rgba(6,9,18,0.62) 70%, rgba(4,6,14,0.92) 100%);
+}
+
+/* ── 顶栏 ── */
+#gamep#gamep .gphdr{
+  position:absolute; top:3.8%; left:5.5%; right:5.5%;
+  -webkit-align-items:center; align-items:center;
+}
+#gamep#gamep .gptag{
+  display:inline-block; padding:3px 10px; border-radius:3px;
+  background:linear-gradient(135deg, #ff3d6e 0%, #b3123f 100%);
+  color:#fff; font-size:13px; font-weight:700; letter-spacing:2.5px;
+  margin-right:12px; vertical-align:middle;
+  box-shadow:0 2px 10px rgba(255,61,110,0.35);
+}
+#gamep#gamep .gpname{
+  font-size:19px; font-weight:600; color:#ffffff; vertical-align:middle;
+  max-width:50%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  text-shadow:0 1px 3px rgba(0,0,0,0.85), 0 2px 12px rgba(0,0,0,0.6);
+}
+#gamep#gamep .gpclock{
+  float:right; font-size:18px; font-weight:700; color:#e2ebff;
+  font-family:'Consolas','Courier New',monospace;
+  text-shadow:0 1px 3px rgba(0,0,0,0.85), 0 2px 12px rgba(0,0,0,0.6);
+}
+
+/* ── FPS 主区：大数字左，指标右，垂直对齐 ── */
+#gamep#gamep .gpfpsrow{
+  position:absolute; top:10.5%; left:5.5%; right:5.5%; height:30%;
+  display:-webkit-flex; display:flex;
+  -webkit-justify-content:space-between; justify-content:space-between;
+  -webkit-align-items:center; align-items:center;
+}
+#gamep#gamep .gpfpsbig b{
+  font-size:84px; line-height:0.95; font-weight:700; letter-spacing:-2px;
+  padding-left:5px;
+  color:#4dff88; text-shadow:0 2px 4px rgba(0,0,0,0.8), 0 3px 22px rgba(0,0,0,0.65);
+  font-family:'Consolas','Courier New',monospace;
+}
+#gamep#gamep .gpfpsbig i{
+  font-style:normal; font-size:16px; font-weight:700; color:#c2d1f5;
+  margin-left:8px; letter-spacing:3px;
+  text-shadow:0 1px 7px rgba(0,0,0,0.65);
+}
+#gamep#gamep .gpmeta{ text-align:right; }
+#gamep#gamep .gpmrow{
+  margin-bottom:9px; font-size:15px; color:#c6d4f6;
+  text-shadow:0 1px 3px rgba(0,0,0,0.85), 0 2px 10px rgba(0,0,0,0.6);
+}
+#gamep#gamep .gpmrow b{
+  font-weight:700; color:#ffffff; margin-left:12px; min-width:88px;
+  display:inline-block; font-size:18px;
+  font-family:'Consolas','Courier New',monospace;
+}
+
+/* ── 帧率历史波浪：canvas 面积曲线，铺在 FPS 数字下方 ── */
+#gamep#gamep .gphist{
+  position:absolute; left:5.5%; width:89%; top:42.5%; height:12%;
+}
+
+/* ── 数据卡：2 大（双温度）+ 6 小（3 列两行），组色点 + 底部细轨 ──
+   高度 92 + 7 + 40 + 7 + 40 = 186，落在网格区 305→507 内，离底部网速行留 11px。
+   量程与阈值写在 dashboard.base.html 的 gpCell 调用里，这里只管配色。 */
+#gamep#gamep .gpgrid{
+  position:absolute; left:5.5%; right:5.5%; top:56.5%; bottom:6%;
+}
+#gamep#gamep .gpcell{
+  position:relative; float:left; box-sizing:border-box; margin-bottom:7px;
+  border-radius:8px; background:rgba(6,10,20,0.58);
+  border:1px solid rgba(255,255,255,0.13);
+}
+#gamep#gamep .gpdot{
+  display:inline-block; width:5px; height:5px; border-radius:50%;
+  margin-right:6px; vertical-align:1px;
+}
+#gamep#gamep .gplab{ font-size:11px; letter-spacing:1.2px; color:#b9c9ee; }
+#gamep#gamep .gprail{
+  position:absolute; left:13px; right:13px; bottom:8px; height:4px;
+  border-radius:2px; background:rgba(255,255,255,0.13); overflow:hidden;
+}
+#gamep#gamep .gprail > i{ display:block; height:100%; width:0%; border-radius:2px; }
+/* 大卡：温度是这页最该盯的两个数，值做主视觉 */
+#gamep#gamep .gpcell.big{ width:48.3%; margin-right:3.4%; padding:10px 13px 0; height:92px; }
+#gamep#gamep .gpcell.big:nth-child(2n){ margin-right:0; }
+#gamep#gamep .gpcell.big .gplab{ font-size:12px; letter-spacing:1.6px; }
+#gamep#gamep .gpcell.big b{
+  display:block; font-size:40px; line-height:1.1; font-weight:700; margin-top:1px;
+  color:#ffffff; font-family:'Consolas','Courier New',monospace;
+  text-shadow:0 1px 3px rgba(0,0,0,0.85), 0 3px 14px rgba(0,0,0,0.6);
+}
+/* 小卡：标签左、值右，单行 */
+#gamep#gamep .gpcell.sm{ width:31.06%; margin-right:3.4%; padding:8px 12px 0; height:40px; }
+#gamep#gamep .gpcell.sm:nth-child(3n+2){ margin-right:0; }
+#gamep#gamep .gpcell.sm b{
+  float:right; font-size:17px; font-weight:700; color:#ffffff;
+  font-family:'Consolas','Courier New',monospace;
+  text-shadow:0 1px 3px rgba(0,0,0,0.8);
+}
+#gamep#gamep .gpcell.sm .gprail{ left:12px; right:12px; bottom:6px; height:3px; }
+/* 组色：CPU 蓝 / GPU 紫 / SYS 青 */
+#gamep#gamep .gpcell.cpu .gpdot{ background:#6ea8ff; }
+#gamep#gamep .gpcell.cpu .gprail > i{ background:linear-gradient(90deg, #3f7fd6, #7fb4ff); }
+#gamep#gamep .gpcell.gpu .gpdot{ background:#b98cff; }
+#gamep#gamep .gpcell.gpu .gprail > i{ background:linear-gradient(90deg, #7b52c9, #c39bff); }
+#gamep#gamep .gpcell.sys .gpdot{ background:#5fe3c8; }
+#gamep#gamep .gpcell.sys .gprail > i{ background:linear-gradient(90deg, #2ba88f, #6ff0d6); }
+/* 阈值配色必须排在组色之后，同特异性靠后者覆盖 */
+#gamep#gamep .gpcell.warn .gplab{ color:#ffc266; }
+#gamep#gamep .gpcell.warn b{ color:#ffcc7a; }
+#gamep#gamep .gpcell.warn .gprail > i{ background:linear-gradient(90deg, #c9761f, #ffb454); }
+#gamep#gamep .gpcell.hot .gplab{ color:#ff8a8a; }
+#gamep#gamep .gpcell.hot b{ color:#ff7b7b; }
+#gamep#gamep .gpcell.hot .gprail > i{ background:linear-gradient(90deg, #c22f4f, #ff6b6b); }
+
+/* ── 底部网速 ── */
+#gamep#gamep .gpnet{
+  position:absolute; left:5.5%; right:5.5%; bottom:3.5%;
+  font-size:16px; font-weight:600; color:#d2ddf8;
+  font-family:'Consolas','Courier New',monospace;
+  text-shadow:0 1px 6px rgba(0,0,0,0.7);
+}
+#gamep#gamep .gpdn{ margin-right:30px; }
+#gamep#gamep .gpup{ float:right; }
+
+/* ── 手柄小窗：游戏页左滑收起后的悬浮件 ──
+   刻意不放在 #gamep 里：页面 display:none 时它得留在屏幕上。
+   只更一个帧率数字，不引动画；键位是低透明度纹理，数字才是主体。 */
+#fgpad#fgpad{ position:fixed; z-index:852; width:86px; height:58px; display:none; touch-action:none; }
+#fgpad#fgpad svg{ position:absolute; left:0; top:0;
+  -webkit-filter:drop-shadow(0 5px 12px rgba(0,0,0,0.45));
+  filter:drop-shadow(0 5px 12px rgba(0,0,0,0.45)); }
+#fgpad#fgpad .fgbody{ fill:#101728; stroke:rgba(255,255,255,0.20); stroke-width:1; }
+#fgpad#fgpad .fgdp, #fgpad#fgpad .fgbt{ fill:rgba(255,255,255,0.15); }
+#fgpad#fgpad .fgfps{
+  position:absolute; left:0; top:13px; width:86px; text-align:center;
+  font-size:17px; font-weight:700; color:#4dff88;
+  font-family:'Consolas','Courier New',monospace;
+  text-shadow:0 1px 3px rgba(0,0,0,0.9);
+}
+#fgpad#fgpad .fgtag{
+  position:absolute; left:0; top:33px; width:86px; text-align:center;
+  font-size:7px; letter-spacing:1.6px; color:rgba(190,205,240,0.55);
+}
+/* ==GAME-END== */
+</style>
+</head>
+<body class="boot">
+<div id="stage">
+<div id="alert"><span id="alerttxt"></span><span id="alertx">×</span></div>
+
+<header class="hd">
+  <span class="mark"></span>
+  <span class="host" id="host">PC</span>
+  <span class="pill" id="pill"><i class="dot" id="dot"></i>在线</span>
+  <span class="up" id="uptime">--</span>
+  <button id="btn-set" title="设置"><svg viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="3.1"/>
+    <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.09a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1z"/>
+  </svg></button>
+  <span class="clock" id="clock">--:--</span>
+</header>
+
+<main class="bezel">
+  <section class="hero">
+    <canvas id="gcpu"></canvas>
+    <div class="spec">
+      <div class="s"><span class="k">功耗</span><span class="v" id="sp1">--<em>W</em></span></div>
+      <div class="s"><span class="k">主频</span><span class="v" id="sp2">--<em>GHz</em></span></div>
+      <div class="s"><span class="k">电压</span><span class="v" id="sp3">--<em>V</em></span></div>
+      <div class="s spark"><span class="k">近 5 分钟</span><canvas id="gspark"></canvas></div>
+    </div>
+  </section>
+
+  <section class="rows">
+    <div class="rrow">
+      <div class="dual">
+        <div class="col">
+          <div class="rhd"><span class="lbl">CPU 负载</span><span class="val" id="cpul">--<u>%</u></span></div>
+          <div class="rail"><i id="cpubar"></i></div>
+          <div class="ruler"></div>
+        </div>
+        <div class="vsep"></div>
+        <div class="col">
+          <div class="rhd"><span class="lbl">GPU 负载</span><span class="val" id="gpul">--<u>%</u></span></div>
+          <div class="rail"><i id="gpubar"></i></div>
+          <div class="ruler"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="rrow">
+      <div class="rhd">
+        <span class="lbl"><svg class="ico" viewBox="0 0 24 24"><rect x="2.5" y="7" width="19" height="10" rx="1.8"/><path d="M6.5 17v3M10.2 17v3M13.8 17v3M17.5 17v3M7 10.5h2M11 10.5h2M15 10.5h2"/></svg>内存</span>
+        <span class="val" id="ramv">--<u>%</u></span>
+      </div>
+      <div class="cells" id="ramcells"></div>
+      <div class="swaprow">
+        <span class="sub">交换</span>
+        <div class="rail thin"><i id="swapbar"></i></div>
+        <span class="subv" id="swapv">--</span>
+      </div>
+    </div>
+
+    <div class="rrow">
+      <div class="rhd">
+        <span class="lbl"><svg class="ico" viewBox="0 0 24 24"><path d="M3 8l5 5 4-3 8 8"/><path d="M15.5 18H20v-4.5"/></svg>网络</span>
+        <span class="netvals"><b class="dn" id="ndown">↓ --</b><b class="upv" id="nup">↑ --</b><u>Mb/s</u></span>
+      </div>
+      <canvas id="gnet"></canvas>
+    </div>
+  </section>
+
+  <section class="sat">
+    <canvas id="ggpu"></canvas>
+  </section>
+</main>
+
+<footer class="rail-bar">
+  <div class="seg cores">
+    <div class="seghd">
+      <span class="lbl"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.6"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.6"/></svg>核心负载</span>
+      <span class="sub" id="coresub">-- 线程</span>
+    </div>
+    <div class="corewrap" id="cores"></div>
+  </div>
+  <div class="seg disks">
+    <div class="seghd">
+      <span class="lbl"><svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.4"/><path d="M3 13h18"/><circle cx="7" cy="8.5" r="1.1"/></svg>磁盘</span>
+      <span class="sub" id="disksub">-- 卷</span>
+    </div>
+    <div class="dkwrap" id="disks"></div>
+  </div>
+</footer>
+
+<div id="musicp">
+  <div class="discwrap">
+    <div class="disc" id="mdisc"><img id="martimg" alt="" style="display:none"></div>
+    <svg class="tonearm" viewBox="0 0 200 200">
+      <defs>
+        <linearGradient id="armg" x1="0.1" y1="0" x2="0.9" y2="1">
+          <stop offset="0" stop-color="#ff9a9a"/>
+          <stop offset="0.5" stop-color="#ee4a4a"/>
+          <stop offset="1" stop-color="#c20c0c"/>
+        </linearGradient>
+        <linearGradient id="headg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#f25555"/>
+          <stop offset="1" stop-color="#a80c0c"/>
+        </linearGradient>
+      </defs>
+      <circle cx="185" cy="27" r="10" fill="url(#armg)"/>
+      <circle cx="185" cy="27" r="10" fill="none" stroke="rgba(255,255,255,0.92)" stroke-width="1.2"/>
+      <circle cx="185" cy="27" r="3.4" fill="#8f1010"/>
+      <circle cx="183.4" cy="24.8" r="1.5" fill="#fff" opacity="0.95"/>
+      <path d="M185 27 C 187 82 176 124 152 148"
+            stroke="url(#armg)" stroke-width="3.8" stroke-linecap="round" fill="none"/>
+      <path d="M185 27 C 187 82 176 124 152 148"
+            stroke="rgba(255,255,255,0.7)" stroke-width="1.1" stroke-linecap="round" fill="none"
+            transform="translate(-0.8 -0.6)"/>
+      <g transform="rotate(46 150 152)">
+        <rect x="137" y="147.6" width="26" height="8.8" rx="4.4" fill="url(#headg)"/>
+        <rect x="137" y="147.6" width="26" height="3" rx="1.5" fill="#ffffff" opacity="0.55"/>
+        <rect x="154.5" y="149" width="2.2" height="5.8" rx="1.1" fill="#7d0a0a" opacity="0.85"/>
+      </g>
+      <path d="M139 149 L131 141" stroke="#e04a4a" stroke-width="1.6" stroke-linecap="round"/>
+      <circle cx="130.4" cy="140.4" r="1.7" fill="#ffffff"/>
+    </svg>
+  </div>
+  <div class="mright">
+    <div class="mtitle" id="mtitle">--</div>
+    <div class="martist" id="martist">--</div>
+    <div class="lyrbox"><div class="lyr" id="lyr"></div></div>
+  </div>
+  <div class="mviz" id="viz"></div>
+  <div class="mctrls">
+    <span class="mtime l" id="mcur">0:09</span>
+    <button id="mbtn-prev" title="上一首"><svg viewBox="0 0 24 24"><path d="M6 5h2.4v14H6zM20 5v14L9.5 12z"/></svg></button>
+    <button id="mbtn-play" class="play"><svg id="micn" viewBox="0 0 24 24"><path d="M7.5 4.5l13 7.5-13 7.5z"/></svg></button>
+    <button id="mbtn-next" title="下一首"><svg viewBox="0 0 24 24"><path d="M15.6 5H18v14h-2.4zM4 5l11 7-11 7z"/></svg></button>
+    <button class="small" id="mbtn-vol" title="静音切换"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4zm12.5 3a4.5 4.5 0 00-2.5-4v8a4.5 4.5 0 002.5-4z"/></svg></button>
+    <button class="small" id="mbtn-mic" title="麦克风直通"><svg viewBox="0 0 24 24"><path d="M9.2 3.2h5.6v9.3a2.8 2.8 0 01-5.6 0V3.2z"/><path d="M5.4 11.6a6.6 6.6 0 0013.2 0"/><path d="M12 18.2V21"/></svg></button>
+    <span id="miclv"><i id="miclvb"></i></span>
+    <span class="mtime r" id="mdur">3:22</span>
+  </div>
+  <div class="mprog"><i id="mbar" style="width:0%"></i></div>
+</div>
+
+<div id="gamep">
+  <div class="gpwall" id="gpwall"></div>
+  <div class="gpshade"></div>
+  <div class="gphdr">
+    <span class="gptag">GAME</span>    <span class="gpname" id="gpname">--</span>
+    <span class="gpclock" id="gpclock">--:--</span>
+  </div>
+  <div class="gpfpsrow">
+    <div class="gpfpsbig">
+      <b id="gpfps">--</b><i>FPS</i>
+    </div>
+    <div class="gpmeta">
+      <div class="gpmrow"><span>1% Low</span><b id="gplow">--</b></div>
+      <div class="gpmrow"><span>帧时间</span><b id="gpft">--</b></div>
+      <div class="gpmrow"><span>PID</span><b id="gppid">--</b></div>
+      <div class="gpmrow"><span>本局</span><b id="gpdur">--</b></div>
+    </div>
+  </div>
+  <canvas class="gphist" id="gphist"></canvas>
+  <div class="gpgrid">
+    <div class="gpcell big cpu" id="gpc-ct"><span class="gpdot"></span><span class="gplab">CPU 温度</span><b id="gpct">--</b><div class="gprail"><i id="gpr-ct"></i></div></div>
+    <div class="gpcell big gpu" id="gpc-gt"><span class="gpdot"></span><span class="gplab">GPU 温度</span><b id="gpgt">--</b><div class="gprail"><i id="gpr-gt"></i></div></div>
+    <div class="gpcell sm cpu" id="gpc-cl"><span class="gpdot"></span><span class="gplab">CPU 负载</span><b id="gpcl">--</b><div class="gprail"><i id="gpr-cl"></i></div></div>
+    <div class="gpcell sm gpu" id="gpc-gl"><span class="gpdot"></span><span class="gplab">GPU 负载</span><b id="gpgl">--</b><div class="gprail"><i id="gpr-gl"></i></div></div>
+    <div class="gpcell sm sys" id="gpc-ram"><span class="gpdot"></span><span class="gplab">内存占用</span><b id="gpram">--</b><div class="gprail"><i id="gpr-ram"></i></div></div>
+    <div class="gpcell sm cpu" id="gpc-cp"><span class="gpdot"></span><span class="gplab">CPU 功耗</span><b id="gpcp">--</b><div class="gprail"><i id="gpr-cp"></i></div></div>
+    <div class="gpcell sm gpu" id="gpc-gm"><span class="gpdot"></span><span class="gplab">显存占用</span><b id="gpgm">--</b><div class="gprail"><i id="gpr-gm"></i></div></div>
+    <div class="gpcell sm sys" id="gpc-v"><span class="gpdot"></span><span class="gplab">CPU 电压</span><b id="gpv">--</b><div class="gprail"><i id="gpr-v"></i></div></div>
+  </div>
+  <div class="gpnet">
+    <span class="gpdn" id="gpdn">↓ --</span>
+    <span class="gpup" id="gpup">↑ --</span>
+  </div>
+</div>
+
+<div id="fdisc"><div class="fd"><img id="fdimg" alt=""><span class="fdfb" id="fdfb">♫</span></div></div>
+<div id="fgpad"><svg viewBox="0 0 86 58" width="86" height="58"><path class="fgbody" d="M25 6H61C72 6 80 13 82 24L85 42C85 52 77 56 70 51L61 43H25L16 51C9 56 1 52 1 42L4 24C6 13 14 6 25 6Z"/><path class="fgdp" d="M12.5 12h7v6.5h6.5v7h-6.5v6.5h-7v-6.5H6v-7h6.5z"/><circle class="fgbt" cx="70" cy="14" r="3"/><circle class="fgbt" cx="77" cy="22" r="3"/><circle class="fgbt" cx="70" cy="30" r="3"/><circle class="fgbt" cx="63" cy="22" r="3"/></svg><b class="fgfps" id="fgfps">--</b><span class="fgtag">FPS</span></div>
+
+<div id="sb">
+  <div class="sbwrap">
+    <div id="sbclock"></div>
+    <div class="sbdate" id="sbdate"></div>
+  </div>
+</div>
+
+<div id="setpanel">
+  <div class="setcard" id="setcard">
+    <div class="sethead"><h3>设置</h3><span class="sethint">点面板外或 × 关闭</span>
+      <button id="set-close" title="关闭设置">×</button></div>
+    <div class="setcols">
+      <div class="setcol">
+        <div class="setsec">外观</div>
+        <div class="setrow"><span>主题</span>
+          <div class="setseg" id="set-theme">
+            <button data-v="auto">自动</button><button data-v="dark">深色</button><button data-v="light">浅色</button>
+          </div>
+        </div>
+        <div class="setrow"><span>老机模式</span>
+          <button class="setswitch" id="set-old" title="关掉补间动画、降帧、省电流量"></button>
+        </div>
+        <div class="setrow"><span>报警提示</span>
+          <button class="setswitch" id="set-alarm" title="顶部红条：过热/磁盘将满/风扇停转/掉线"></button>
+        </div>
+        <div class="setsec">控制 PC</div>
+        <div class="setrow"><span>电源</span>
+          <div class="setseg" id="set-power">
+            <button data-v="lock">锁屏</button><button data-v="sleep">睡眠</button><button data-v="restart">重启</button><button data-v="shutdown">关机</button>
+          </div>
+        </div>
+        <div class="setrow"><span>电源口令</span>
+          <input type="password" class="settok" id="set-ptok" autocomplete="off" placeholder="仅存本机">
+        </div>
+        <div class="pwnote" id="pwnote" style="display:none"></div>
+      </div>
+      <div class="setcol">
+        <div class="setsec">音乐</div>
+        <div class="setrow"><span>自动进入音乐界面</span>
+          <button class="setswitch" id="set-auto"></button>
+        </div>
+        <div class="setrow"><span>逐字歌词</span>
+          <button class="setswitch" id="set-kar"></button>
+        </div>
+        <div class="setrow"><span>逐字提前</span>
+          <span><input type="range" id="setlead" min="0" max="300" step="10"><b id="setleadval">0.12s</b></span>
+        </div>
+        <div class="setrow"><span>歌词来源</span><span id="setlsrc">—</span></div>
+        <div class="setsec">音乐停止后</div>
+        <div class="setrow"><span>停留方式</span>
+          <div class="setseg" id="set-stay">
+            <button data-v="auto">自动返回</button><button data-v="stay">停留音乐</button>
+          </div>
+        </div>
+        <div class="setrow"><span>音量</span>
+          <div class="setseg" id="set-vol">
+            <button data-v="vol_down">－</button><button data-v="mute">静音</button><button data-v="vol_up">＋</button>
+          </div>
+        </div>
+        <div class="setsec">麦克风直通</div>
+        <div class="setrow"><span>人声增益</span>
+          <span><input type="range" id="setmicg" min="10" max="90" step="5"><b id="setmicgval">25%</b></span>
+        </div>
+        <div class="setrow"><span>状态</span><span id="setmicst">关闭</span></div>
+      </div>
+      <div class="setcol">
+        <div class="setsec">最近战绩</div>
+        <div class="sgl" id="set-sess"><div><span>进过一局游戏后自动出现</span></div></div>
+        <div class="setsec">数据源自检</div>
+        <div class="sgl" id="set-self"><div><span>打开设置时自动检查</span></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</div><!-- /#stage -->
+<script>/* 老 WebView 上 GSAP 只值 8 处补间，72KB 的下+解析不划算；桌面照旧加载 */
+window.__OLDDROID = /Android [1-6][.\s]|Chrome\/(4\d|5[0-5])\./.test(navigator.userAgent);
+if (!window.__OLDDROID) document.write('<scr' + 'ipt src="/gsap.min.js"></scr' + 'ipt>');</script>
+<script>
+function $(id){ return document.getElementById(id); }
+var MONO = "'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif";
+var SANS = "'Segoe UI',Helvetica,Arial,sans-serif";
+var OLD_DROID = window.__OLDDROID === true;
+/* 换了新 WebView 也还能手动压回省电档：设置页「老机模式」写 ppm-old */
+try { var _oldf = localStorage.getItem('ppm-old');
+      if (_oldf === '1') OLD_DROID = true; else if (_oldf === '0') OLD_DROID = false; } catch(e){}
+if (OLD_DROID) document.body.className += ' olddroid';
+var DPR = OLD_DROID ? 2 : Math.min(window.devicePixelRatio || 1, 3);
+
+function ctxOf(cv, w, h){
+  cv.width = Math.round(w * DPR); cv.height = Math.round(h * DPR);
+  cv.style.width = w + 'px'; cv.style.height = h + 'px';
+  var c = cv.getContext('2d');
+  c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  return c;
+}
+
+/* ══ 进度色阶：绿 → 黄 → 橙 → 红 ══════════════════ */
+var INK = '#101312', HOT = '#d63b2f';
+/* 深色底上同一组色相要提亮，否则绿条会陷进黑底里 */
+var LV_LIGHT = [
+  ['#4aa877', '#0f7444'],   /* 绿：正常 */
+  ['#e8c766', '#c19a1f'],   /* 黄：偏高 */
+  ['#efa856', '#d0720f'],   /* 橙：高 */
+  ['#e8796c', '#c92f22']    /* 红：越界 */
+];
+var LV_DARK = [
+  ['#57c48c', '#1e9a5f'],
+  ['#e8c766', '#cfa42a'],
+  ['#efa856', '#e07d16'],
+  ['#e8796c', '#d63b2f']
+];
+var LV = LV_LIGHT;
+/* 弧线外发光：跟着色阶一起走，深色/浅色共用（暗底稍强） */
+var GLOW = ['rgba(74,168,119,0.20)', 'rgba(224,192,90,0.20)', 'rgba(239,168,86,0.20)', 'rgba(232,121,108,0.22)'];
+
+/* canvas 拿不到 CSS 变量，靠读计算样式把令牌搬过来；
+   主题一变就重读一次，绘制里全用 TH.xxx */
+var TH = {};
+var TVALS = {"light": {"face": "#ffffff", "dialLine": "#dfe1dc", "tickMaj": "#5f665f", "tickMin": "#c4c9c4", "track": "#ecede9", "ink": "#101312", "mut": "#8f968f", "unit": "#7f877f", "win": "#fbfbfa", "line2": "#f0f1ee", "acc": "#12804a", "clay": "#4a514b", "crit": "#d63b2f"}, "dark": {"face": "#161c19", "dialLine": "#2b332e", "tickMaj": "#8b948c", "tickMin": "#4a534c", "track": "#242b27", "ink": "#e9eeea", "mut": "#8b948c", "unit": "#8d968f", "win": "#111614", "line2": "#1c221f", "acc": "#45b47f", "clay": "#9ba49d", "crit": "#e2564a"}};
+function themeRead(){
+  TH.dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  var t = TVALS[TH.dark ? 'dark' : 'light'];
+  TH.face = t.face; TH.dialLine = t.dialLine;
+  TH.tickMaj = t.tickMaj; TH.tickMin = t.tickMin;
+  TH.track = t.track; TH.ink = t.ink; TH.mut = t.mut;
+  TH.unit = t.unit; TH.win = t.win; TH.line2 = t.line2;
+  TH.acc = t.acc; TH.clay = t.clay;
+  INK = TH.ink; HOT = TH.crit = t.crit;
+  LV = TH.dark ? LV_DARK : LV_LIGHT;
+}
+themeRead();
+
+/* ══ 主题：19:00–07:00 自动夜间；点时钟切换昼夜，双击回自动 ══ */
+var THEME_KEY = 'ppm-theme';
+var THEME_FORCE = (function(){
+  var m = /[?&]theme=(dark|light|auto)/.exec(location.search);
+  if (m) return m[1] === 'auto' ? null : m[1];
+  try {
+    var v = localStorage.getItem(THEME_KEY);
+    return (v === 'dark' || v === 'light') ? v : null;
+  } catch (e){ return null; }
+})();
+function isDark(){ return document.documentElement.getAttribute('data-theme') === 'dark'; }
+function applyTheme(dark){
+  if (dark === isDark()) return false;
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  themeRead();
+  /* 首帧时 canvas 还没建好，靠 typeof 兜住 */
+  if (typeof dialCpu !== 'undefined' && dialCpu){ dialCpu.draw(); dialGpu.draw(); }
+  if (typeof netCtx !== 'undefined' && netCtx){ drawNet(); }
+  return true;
+}
+/* 标题里带生效主题给 APP 的待机屏用；只在真变了时改标题，别每秒去惊动 APP */
+var THEME_TAG = '';
+function themeTick(){
+  var h = new Date().getHours();
+  applyTheme(THEME_FORCE ? (THEME_FORCE === 'dark') : (h >= 19 || h < 7));
+  var tag = (isDark() ? 'dark' : 'light') + (THEME_FORCE ? '|manual' : '|auto');
+  if (tag !== THEME_TAG){ THEME_TAG = tag; document.title = 'PC 监控|' + tag; }
+}
+/* 设置面板统一入口：同时写 SET 与旧的主题存储，重启后两者口径一致 */
+function setTheme(v){
+  SET.theme = v; setSave();
+  THEME_FORCE = v === 'auto' ? null : v;
+  try {
+    if (v === 'auto') localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, v);
+  } catch (e){}
+  themeTick();
+}
+/* 触摸屏上没有开关的位置，就把时钟当开关 */
+(function(){
+  var t0 = 0;
+  $('clock').addEventListener('click', function(){
+    var now = Date.now();
+    if (now - t0 < 380){
+      /* 双击：回自动 */
+      t0 = 0; THEME_FORCE = null;
+      try { localStorage.removeItem(THEME_KEY); } catch (e){}
+      SET.theme = 'auto'; setSave();
+      themeTick();
+      return;
+    }
+    t0 = now;
+    setTimeout(function(){
+      if (t0 !== now) return;              /* 已被双击吃掉 */
+      THEME_FORCE = isDark() ? 'light' : 'dark';
+      try { localStorage.setItem(THEME_KEY, THEME_FORCE); } catch (e){}
+      SET.theme = THEME_FORCE; setSave();   /* 同步进 SET，面板别再显示「自动」 */
+      themeTick();
+    }, 380);
+  });
+})();
+function loadLv(v){ if (v == null) return 0; return v < 50 ? 0 : (v < 70 ? 1 : (v < 88 ? 2 : 3)); }
+function tempLv(v){ if (v == null) return 0; return v < 70 ? 0 : (v < 80 ? 1 : (v < 88 ? 2 : 3)); }
+function grad(lv, deg){ return 'linear-gradient(' + deg + 'deg, ' + LV[lv][0] + ', ' + LV[lv][1] + ')'; }
+function hotInk(v, th){ return (v != null && v >= (th || 88)) ? HOT : INK; }
+
+function Dial(id, size, o){
+  this.cv = $(id); this.S = size; this.o = o;
+  this.ctx = ctxOf(this.cv, size, size);
+  this.cur = null; this.tgt = null;
+}
+Dial.prototype.set = function(v){ this.tgt = v; };
+Dial.prototype.step = function(){
+  if (this.lock) return;          /* 起步自检期间由 GSAP 接管 cur */
+  if (this.tgt === null){
+    if (this.cur !== null){ this.cur = null; this.draw(); }
+    return;
+  }
+  if (this.cur === null){ this.cur = this.tgt; this.draw(); return; }
+  var d = this.tgt - this.cur;
+  if (Math.abs(d) < 0.05){ if (this.cur !== this.tgt){ this.cur = this.tgt; this.draw(); } return; }
+  this.cur += d * 0.16;
+  this.draw();
+};
+Dial.prototype.draw = function(){
+  var c = this.ctx, S = this.S, o = this.o, big = !!o.big;
+  var cx = S/2, cy = S/2 + S*0.012, R = S/2 - 4;
+  c.clearRect(0, 0, S, S);
+
+  var a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
+  function va(t){ return a0 + t * (a1 - a0); }
+
+  /* 盘面 */
+  c.beginPath(); c.arc(cx, cy, R, 0, 7);
+  c.fillStyle = TH.face; c.fill();
+  c.lineWidth = 1; c.strokeStyle = TH.dialLine; c.stroke();
+
+  /* 外圈机械刻度 */
+  var N = o.ticks || 41, i, t, ang, r1, r2, maj;
+  for (i = 0; i < N; i++){
+    t = i / (N - 1); ang = va(t); maj = (i % 5 === 0);
+    r1 = R * 0.985; r2 = R * (maj ? 0.900 : 0.945);
+    c.beginPath();
+    c.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+    c.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2);
+    c.lineWidth = maj ? 1.8 : 1;
+    c.lineCap = 'round';
+    c.strokeStyle = maj ? TH.tickMaj : TH.tickMin;
+    c.stroke();
+  }
+
+  /* 轨道 + 红线区 */
+  var rr = R * 0.785, lw = R * (big ? 0.072 : 0.082);
+  c.beginPath(); c.arc(cx, cy, rr, a0, a1);
+  c.lineWidth = lw; c.lineCap = 'round'; c.strokeStyle = TH.track; c.stroke();
+  if (o.redFrom != null){
+    c.beginPath(); c.arc(cx, cy, rr, va(o.redFrom), a1);
+    c.lineWidth = lw * 0.44; c.lineCap = 'butt'; c.strokeStyle = 'rgba(214,59,47,0.88)'; c.stroke();
+  }
+
+  /* 数值弧 */
+  var v = this.cur;
+  /* 自检时指针扫过哪段就亮哪段的色阶：绿→黄→橙→红，到顶瞬间就是红区 */
+  if (this.intro && v != null){
+    var lv = tempLv(v);
+    o.c1 = LV[lv][0]; o.c2 = LV[lv][1]; o.glow = GLOW[lv];
+  }
+  var tt = (v == null) ? 0 : Math.max(0, Math.min(1, (v - o.min) / (o.max - o.min)));
+  if (v != null && tt > 0.004){
+    var g = c.createLinearGradient(cx - rr, cy + rr, cx + rr, cy - rr);
+    g.addColorStop(0, o.c1); g.addColorStop(1, o.c2);
+    c.beginPath(); c.arc(cx, cy, rr, a0, va(tt));
+    c.lineWidth = lw; c.lineCap = 'round'; c.strokeStyle = g;
+    /* canvas 外发光是 Adreno 3xx 上最贵的一类绘制，老机直接跳过（颜色仍然随负载变） */
+    if (OLD_DROID) c.stroke();
+    else { c.shadowColor = o.glow; c.shadowBlur = 7; c.stroke(); c.shadowBlur = 0; }
+  }
+
+  /* 指针 + 中心轴 */
+  if (v != null){
+    c.save();
+    c.translate(cx, cy); c.rotate(va(tt));
+    c.beginPath(); c.moveTo(-R * 0.10, 0); c.lineTo(R * 0.655, 0);
+    c.lineWidth = big ? 2.6 : 2.2; c.lineCap = 'round'; c.strokeStyle = TH.ink; c.stroke();
+    c.beginPath(); c.arc(R * 0.655, 0, big ? 2.8 : 2.3, 0, 7); c.fillStyle = o.c2; c.fill();
+    c.restore();
+    c.beginPath(); c.arc(cx, cy, big ? 7.4 : 6.4, 0, 7); c.fillStyle = TH.face; c.fill();
+    c.lineWidth = 2; c.strokeStyle = o.c2; c.stroke();
+    c.beginPath(); c.arc(cx, cy, big ? 2.7 : 2.3, 0, 7); c.fillStyle = o.c2; c.fill();
+  }
+
+  /* 读数 */
+  var ny = cy + R * 0.615;
+  c.textAlign = 'center';
+  if (v == null){
+    c.fillStyle = TH.tickMin;
+    c.font = '700 ' + (big ? 22 : 18) + 'px ' + MONO;
+    c.fillText('N/A', cx, ny);
+  } else {
+    var num = String(Math.round(v));
+    c.fillStyle = this.intro ? ((v >= 88) ? HOT : TH.ink) : (o.numColor || TH.ink);
+    c.font = '700 ' + (big ? 56 : 48) + 'px ' + MONO;
+    c.fillText(num, cx, ny);
+    var nw = c.measureText(num).width;
+    c.textAlign = 'left';
+    /* 单位要与数字的视觉中线对齐（原来贴在基线上，像掉了一小块）：
+       数字 40px → 中线约 ny-14，单位 11px 的自身中线在基线之上约 3.9px */
+    c.fillStyle = TH.unit;
+    c.font = '700 ' + (big ? 15 : 12.5) + 'px ' + SANS;
+    c.fillText(o.unit, cx + nw / 2 + 2, ny - (big ? 14 : 11));
+    c.textAlign = 'center';
+  }
+
+  /* 表名 */
+  c.fillStyle = TH.mut;
+  c.font = '700 ' + (big ? 15 : 13) + 'px ' + SANS;
+  c.fillText(o.title, cx, cy + R * 0.815);
+};
+
+var dialCpu = new Dial('gcpu', 230, {
+  min:0, max:100, redFrom:0.88, unit:'°C', title:'CPU 温度', big:true, ticks:41,
+  c1:'#3f9e6a', c2:'#0c6b3c', glow:'rgba(18,128,74,0.20)'
+});
+var dialGpu = new Dial('ggpu', 194, {
+  min:0, max:100, redFrom:0.88, unit:'°C', title:'GPU 温度', big:false, ticks:33,
+  c1:'#3f9e6a', c2:'#0c6b3c', glow:'rgba(18,128,74,0.18)'
+});
+/* 首帧就把盘面和 N/A 画出来：否则数据到达前左侧是一整块空白，像页面坏了 */
+dialCpu.draw(); dialGpu.draw();
+(function loop(){
+  /* 音乐页盖住表盘时不必重绘（老手机上这块是持续 CPU 开销） */
+  if ($('musicp').style.display !== 'block'){ dialCpu.step(); dialGpu.step(); }
+  if (OLD_DROID) setTimeout(loop, 110); else requestAnimationFrame(loop);
+})();
+
+/* ══ 时钟 ══════════════════════════════════ */
+function tick(){
+  var d = new Date(), h = d.getHours(), m = d.getMinutes();
+  $('clock').textContent = (h<10?'0':'') + h + ':' + (m<10?'0':'') + m;
+  themeTick();
+}
+setInterval(tick, 1000); tick();
+
+/* ══ 待机翻页时钟 + 信号检测 ═══════════════ */
+var lastDataAt = 0, sbOn = false;
+function sbBuild(){
+  var h = '', i;
+  for (i = 0; i < 6; i++){
+    h += '<div class="sbdigit" id="sb'+i+'" data-v="0"><div class="sbnum">0</div><div class="sbflip"><span>0</span></div></div>';
+    if (i === 1 || i === 3) h += '<span class="sbsep">:</span>';
+  }
+  $('sbclock').innerHTML = h;
+}
+function sbSet(id, ch){
+  var el = $(id);
+  if (!el || el.getAttribute('data-v') === ch) return;
+  el.querySelector('.sbflip span').textContent = el.getAttribute('data-v') || '0';
+  el.querySelector('.sbnum').textContent = ch;
+  el.setAttribute('data-v', ch);
+  el.className = 'sbdigit sbflipping';
+  setTimeout(function(){ el.className = 'sbdigit'; }, 320);
+}
+var sbWk = ['日','一','二','三','四','五','六'];
+function sbTick(){
+  var d = new Date();
+  var s = (d.getHours()<10?'0':'') + d.getHours() + (d.getMinutes()<10?'0':'') + d.getMinutes()
+        + (d.getSeconds()<10?'0':'') + d.getSeconds();
+  for (var i = 0; i < 6; i++) sbSet('sb'+i, s.charAt(i));
+  $('sbdate').textContent = d.getFullYear()+'年'+(d.getMonth()+1)+'月'+d.getDate()+'日  星期'+sbWk[d.getDay()];
+}
+function standbyOn(){ if (sbOn) return; sbOn = true; sbTick(); $('sb').style.display = 'block'; }
+function standbyOff(){ if (!sbOn) return; sbOn = false; $('sb').style.display = 'none'; }
+sbBuild(); sbTick();
+setInterval(sbTick, 1000);
+setInterval(function(){ if (Date.now() - lastDataAt > 6000) standbyOn(); }, 1000);
+
+function fmtUp(s){
+  if (s == null) return '运行 —';
+  if (s < 3600) return '运行 ' + Math.floor(s/60) + ' 分钟';
+  if (s < 86400) return '运行 ' + Math.floor(s/3600) + ' 时 ' + Math.floor(s%3600/60) + ' 分';
+  return '运行 ' + Math.floor(s/86400) + ' 天';
+}
+
+/* ══ 网络流量曲线 ═════════════════════════ */
+var NET_W = 262, NET_H = 60, SLOTS = 40;
+var netCtx = ctxOf($('gnet'), NET_W, NET_H);
+var histD = [], histU = [], histInit = false;
+function drawNet(){
+  var c = netCtx, W = NET_W, H = NET_H, i, n = histD.length;
+  c.clearRect(0, 0, W, H);
+
+  /* 绘图窗：淡底 + 发丝边框，让空白读作“表窗”而非空洞 */
+  c.beginPath();
+  c.moveTo(1, 2); c.lineTo(W - 6, 2); c.quadraticCurveTo(W - 1, 2, W - 1, 7);
+  c.lineTo(W - 1, H - 7); c.quadraticCurveTo(W - 1, H - 2, W - 6, H - 2);
+  c.lineTo(6, H - 2); c.quadraticCurveTo(1, H - 2, 1, H - 7);
+  c.lineTo(1, 7); c.quadraticCurveTo(1, 2, 6, 2); c.closePath();
+  c.fillStyle = TH.win; c.fill();
+  c.lineWidth = 1; c.strokeStyle = TH.line2; c.stroke();
+
+  /* 网格：两条发丝线 */
+  c.strokeStyle = TH.line2; c.lineWidth = 1;
+  for (i = 1; i <= 2; i++){
+    var gy = Math.round(H * i / 3) + 0.5;
+    c.beginPath(); c.moveTo(4, gy); c.lineTo(W - 4, gy); c.stroke();
+  }
+  if (!n) return;
+
+  var mx = 0.5;
+  for (i = 0; i < n; i++){ if (histD[i] > mx) mx = histD[i]; if (histU[i] > mx) mx = histU[i]; }
+  mx = Math.max(1.2, mx * 1.35);
+
+  function px(i){ return n === 1 ? 5 : 5 + (i / (SLOTS - 1)) * (W - 10); }
+  function py(v){ return (H - 6) - Math.min(v, mx) / mx * (H - 12); }
+
+  /* 下载：面积 + 折线 */
+  var grd = c.createLinearGradient(0, 0, 0, H);
+  grd.addColorStop(0, TH.dark ? 'rgba(87,196,140,0.20)' : 'rgba(18,128,74,0.20)');
+  grd.addColorStop(1, TH.dark ? 'rgba(87,196,140,0.02)' : 'rgba(18,128,74,0.01)');
+  c.beginPath(); c.moveTo(px(0), py(histD[0]));
+  for (i = 1; i < n; i++) c.lineTo(px(i), py(histD[i]));
+  c.lineTo(px(n - 1), H - 6); c.lineTo(px(0), H - 6); c.closePath();
+  c.fillStyle = grd; c.fill();
+
+  c.beginPath(); c.moveTo(px(0), py(histD[0]));
+  for (i = 1; i < n; i++) c.lineTo(px(i), py(histD[i]));
+  c.lineWidth = 1.6; c.lineJoin = 'round'; c.strokeStyle = TH.acc; c.stroke();
+
+  /* 上传：虚线（次级序列） */
+  c.beginPath(); c.moveTo(px(0), py(histU[0]));
+  for (i = 1; i < n; i++) c.lineTo(px(i), py(histU[i]));
+  c.setLineDash([3, 3]);
+  c.lineWidth = 1.4; c.lineJoin = 'round'; c.strokeStyle = TH.clay; c.stroke();
+  c.setLineDash([]);
+
+  /* 末点 */
+  c.beginPath(); c.arc(px(n - 1), py(histD[n - 1]), 2.2, 0, 7);
+  c.fillStyle = TH.acc; c.fill();
+}
+drawNet();
+
+/* ══ 音乐模式 ══════════════════════════════ */
+var mSongKey = null, mLrc = [], mLrcW = [], mLrcD = [], mLsrc = '', mPosBase = 0, mPosAt = 0, mPlaying = false, mDur = 0, mCurPos = 0;
+var lyrGeom = null;   /* [歌词框高, 行高]，第一次渲染时量一次 */
+var SVG_PLAY = '<svg viewBox="0 0 24 24"><path d="M7.5 4.5l13 7.5-13 7.5z"/></svg>';
+var SVG_PAUSE = '<svg viewBox="0 0 24 24"><path d="M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z"/></svg>';
+var mIconPause = false;
+function fmtT(s){
+  s = Math.max(0, Math.floor(s || 0));
+  return Math.floor(s/60) + ':' + ((s%60)<10?'0':'') + (s%60);
+}
+var HAS_GSAP = !OLD_DROID && (typeof window.gsap === 'function');
+var vzBars = [], vzFrozen = 0;
+/* 灯柱内层 <i> 统一走这里写高度。
+   不用 transform:scaleY —— 柱子是 3px 硬条纹（repeating-linear-gradient），
+   缩放会把条纹压扁、和已交付的观感不一样；这里量化到 1%（<1px）再写，
+   值没变就整个跳过，省下 Chrome 44 上每次样式失效带来的重排。 */
+function setBar(el, v){
+  var pc = Math.round(Math.max(0, Math.min(1, v)) * 100);
+  if (el._v === pc) return;
+  el._v = pc;
+  el.style.height = pc + '%';
+}
+function buildViz(){
+  var h = '', i;
+  for (i = 0; i < (OLD_DROID ? 36 : 44); i++){
+    h += '<div class="vz"><i></i></div>';
+  }
+  $('viz').innerHTML = h;
+  vzBars = $('viz').getElementsByClassName('vz');
+}
+buildViz();
+function driveViz(){
+  /* 服务端推来真实频谱时让位；正弦跳动只是没数据时的兜底 */
+  if (specAt && Date.now() - specAt < 1500){ setTimeout(driveViz, 34); return; }
+  if ($('musicp').style.display !== 'block'){ setTimeout(driveViz, 250); return; }
+  if (!vzBars.length) { setTimeout(driveViz, 250); return; }
+  var t = mPlaying ? (mPosBase + (Date.now() - mPosAt) / 1000) : vzFrozen;
+  if (mPlaying) vzFrozen = t;
+  for (var i = 0; i < vzBars.length; i++){
+    var a = Math.sin(t * 2.6 + i * 0.45);
+    var b = Math.sin(t * 1.1 - i * 0.19 + 1.2);
+    var env = 0.62 + 0.38 * Math.abs(Math.sin(i / vzBars.length * Math.PI));
+    var v = (0.16 + 0.84 * Math.abs(a * b)) * env;
+    if (vzBars[i].firstChild) setBar(vzBars[i].firstChild, v);
+  }
+  requestAnimationFrame(driveViz);
+}
+driveViz();
+/* 声卡回环频谱：12fps 的轻帧 {"spec":[...]}，老手机不做任何音频计算 */
+var specAt = 0;
+function applySpec(sp){
+  if (!sp || sp.length < 2) return;
+  specAt = Date.now();
+  var bars = $('viz').getElementsByClassName('vz');
+  if (!bars.length) return;
+  for (var i = 0; i < bars.length; i++){
+    var k = Math.min(sp.length - 1, Math.floor(i * sp.length / bars.length));
+    var v = 0.10 + 0.90 * (Math.max(0, Math.min(100, sp[k])) / 100);
+    if (bars[i].firstChild) setBar(bars[i].firstChild, v);
+  }
+}
+function buildLyr(lines){
+  var h = '';
+  for (var i = 0; i < lines.length; i++) h += '<div>' + escTxt(lines[i][1]) + '</div>';
+  $('lyr').innerHTML = h;
+  $('lyr').style.webkitTransform = 'translateY(0px)';
+  $('lyr').style.transform = 'translateY(0px)';
+  kIdx = -1; kSpans = null; kW = null; kCur = -2; kLine = null;
+}
+/* 歌词里有 < > & 会直接把整块 DOM 打断，一律转义再拼 */
+function escTxt(s){
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function sendCmd(a){
+  var x = new XMLHttpRequest();
+  x.open('POST', '/api/music/control', true);
+  x.setRequestHeader('Content-Type', 'application/json');
+  x.send(JSON.stringify({action: a}));
+}
+/* ══ 逐字歌词（卡拉OK）════════════════════
+   服务端从网易云 yrc 拿到每个字的起唱时间（0.01s，相对行首），
+   这里把当前行拆成 <span class="kc">，再用 background-clip 从左往右擦亮正在唱的那个字。
+   KARAOKE_LEAD：画面比声音再提前一点，抵消播放器输出缓冲（觉得还慢就加大，抢了就减小）。
+   ════════════════════════════════════════ */
+/* ══ 用户设置（齿轮面板，存 localStorage）══
+   stay: 音乐停了之后 auto=自动返回仪表盘 / stay=停在音乐界面（点唱片手动回） */
+var SET = { theme:'auto', kar:true, lead:120, music_auto:true, stay:'auto', alarm:true };
+(function(){
+  try {
+    var s = JSON.parse(localStorage.getItem('ppm-set') || '{}');
+    if (s.theme === 'auto' || s.theme === 'dark' || s.theme === 'light') SET.theme = s.theme;
+    if (s.kar === false) SET.kar = false;
+    if (s.music_auto === false) SET.music_auto = false;
+    if (s.stay === 'auto' || s.stay === 'stay') SET.stay = s.stay;
+    if (s.alarm === false) SET.alarm = false;
+    if (typeof s.lead === 'number' && s.lead >= 0 && s.lead <= 300) SET.lead = Math.round(s.lead);
+    /* 旧的主题存储（点时钟切换留下的）才是实际生效值：面板要跟真实状态一致 */
+    var t = localStorage.getItem('ppm-theme');
+    if (t === 'dark' || t === 'light') SET.theme = t;
+  } catch (e){}
+})();
+function setSave(){ try { localStorage.setItem('ppm-set', JSON.stringify(SET)); } catch (e){} }
+
+var KARAOKE_LEAD = SET.lead / 1000;
+/* URL 参数优先级最高：?lead=0.25 现场试效果 */
+(function(){
+  var m = /[?&]lead=(-?\d+(?:\.\d+)?)/.exec(location.search);
+  if (m) KARAOKE_LEAD = parseFloat(m[1]);
+})();
+var kIdx = -1, kSpans = null, kW = null, kD = null, kT0 = 0, kCur = -2, kLine = null, kPlain = '';
+
+function karaokeMount(idx){
+  if (kLine && kLine.parentNode) kLine.textContent = kPlain;   /* 上一行还原成纯文本 */
+  kLine = null; kSpans = null; kW = null; kD = null; kCur = -2; kIdx = idx;
+  if (idx < 0 || !mLrc[idx]) return;
+  var el = $('lyr').children[idx];
+  if (!el) return;
+  var txt = mLrc[idx][1] || '';
+  var n = txt.length;
+  if (!n) return;
+  var t0 = mLrc[idx][0];
+  var w = mLrcW[idx];
+  var d = mLrcD[idx];
+  /* w 比正文多一位：最后那个是「整行结束」的偏移，给最后一个字收尾 */
+  if (!w || w.length !== n + 1){
+    /* 这首没有逐字时间轴（网易云/酷狗/QQ 都没有）：
+       按字均分这一行的时长。上限压到 0.4s/字——没数据时宁可稍早一点点亮，
+       也别像原来 0.55s 那样每个字都拖在声音后面 */
+    var tNext = mLrc[idx + 1] ? mLrc[idx + 1][0] : t0 + Math.max(2.5, n * 0.4);
+    var eff = Math.min(tNext - t0, Math.max(1.0, n * 0.4));
+    w = [];
+    for (var j = 0; j < n; j++) w.push(Math.round((n > 1 ? eff * j / n : 0) * 100));
+    w.push(Math.round(eff * 100));
+    d = null;   /* 均分兜底就没有「真实演唱时长」了，仍按字间距擦 */
+  }
+  if (d && d.length !== n) d = null;
+  var h = '', i, ch;
+  for (i = 0; i < n; i++){
+    ch = txt.charAt(i);
+    h += '<span class="kc">' + (ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch) + '</span>';
+  }
+  el.innerHTML = h;
+  kLine = el;
+  kSpans = el.getElementsByTagName('span');
+  kW = w;
+  kD = d;
+  kPlain = txt;
+  kT0 = t0;
+}
+
+function karaokeSync(idx){
+  if (!SET.kar){
+    /* 逐字关掉：当前行退回纯文本，行级高亮仍由 renderMusic 负责（lx 桌面歌词那种） */
+    if (kIdx !== -1 || kSpans) karaokeMount(-1);
+    return;
+  }
+  if (idx === kIdx){
+    if (!kSpans && idx >= 0) karaokeMount(idx);   /* 逐字数据比歌词晚一拍到，补挂 */
+    return;
+  }
+  karaokeMount(idx);
+}
+
+var kRaf = 0;
+function karaokeTick(){
+  karaokeSched();
+  if (!kSpans || !kW) return;
+  if ($('musicp').style.display !== 'block') return;
+  var t = (mPlaying ? (mPosBase + (Date.now() - mPosAt) / 1000) : mCurPos) + KARAOKE_LEAD;
+  var n = kW.length - 1, i, ci = -1;
+  for (i = 0; i < n; i++){ if (kT0 + kW[i] / 100 <= t) ci = i; }
+  if (ci !== kCur){
+    for (i = 0; i < n; i++){
+      var sp = kSpans[i];
+      if (i === ci) sp.className = 'kc cur';
+      else { sp.className = (i < ci) ? 'kc on' : 'kc'; sp.style.backgroundImage = ''; sp._p = -1; }
+    }
+    kCur = ci;
+  }
+  if (ci >= 0){
+    var s0 = kT0 + kW[ci] / 100;
+    var e0 = kT0 + kW[ci + 1] / 100;
+    /* 每个字按它真实的演唱时长擦完：字唱 0.15s、后面停顿 0.5s 的话，
+       以前会花 0.65s 慢慢擦过去（观感就是总慢半拍），现在 0.15s 就亮到底。
+       真实时长比字间距长时仍以字间距为准，避免两个字同时擦。 */
+    if (kD && kD[ci] > 0){
+      var e1 = s0 + kD[ci] / 100;
+      if (e1 < e0) e0 = e1;
+    }
+    var d = e0 - s0;
+    var p = d > 0.02 ? (t - s0) / d : 1;
+    if (p < 0) p = 0; else if (p > 1) p = 1;
+    /* Chrome 44 不认 CSS 变量，--p 写了也不生效（那个字整行一直是灰的）。
+       直接按百分比重写渐变；双位置色标 44 也不支持，所以拆成四个显式色标。
+       2% 一档：老机子上一个字的演唱时间里少改几十次样式 */
+    var ce = kSpans[ci];
+    if (ce){
+      var pc = Math.round(p * 50) * 2;
+      if (ce._p !== pc){
+        ce._p = pc;
+        ce.style.backgroundImage = 'linear-gradient(90deg,#ec4141 0%,#ec4141 ' + pc +
+                                   '%,#9a9a9a ' + pc + '%,#9a9a9a 100%)';
+      }
+    }
+  }
+}
+/* 音乐页收起时连调度一起停：老手机上空转的回调就是白烧的核。
+   karaokeSched/Unsched 是 apply_cal 的挂钩点（老机换成 setTimeout 低频调度） */
+function karaokeSched(){ kRaf = setTimeout(karaokeTick, OLD_DROID ? 180 : 34); }
+function karaokeUnsched(){ clearTimeout(kRaf); kRaf = 0; }
+function karaokeOn(){ if (!kRaf) karaokeSched(); }
+function karaokeOff(){ if (kRaf) karaokeUnsched(); }
+karaokeOn();
+
+function renderMusic(){
+  var dur = mDur || 0;
+  $('mbar').style.width = (dur > 0 ? Math.min(100, mCurPos/dur*100) : 0) + '%';
+  $('mcur').innerHTML = fmtT(mCurPos);
+  $('mdur').innerHTML = fmtT(dur);
+  var wantPause = mPlaying;
+  if (wantPause !== mIconPause){
+    mIconPause = wantPause;
+    $('mbtn-play').innerHTML = wantPause ? SVG_PAUSE : SVG_PLAY;
+    if (HAS_GSAP){
+      gsap.fromTo('#mbtn-play', { scale: 0.82 }, { scale: 1, duration: 0.4, ease: 'back.out(2.5)', clearProps: 'transform' });
+    }
+  }
+  var lines = $('lyr').getElementsByTagName('div');
+  if (!lines.length) return;
+  var tgt = mCurPos, idx = -1;
+  for (var i = 0; i < mLrc.length; i++){ if (mLrc[i][0] <= tgt) idx = i; }
+  if (idx > lines.length - 1) idx = lines.length - 1;
+  for (var i = 0; i < lines.length; i++) lines[i].className = (i === idx) ? 'act' : '';
+  karaokeSync(idx);
+  if (idx < 0){
+    /* 前奏里第一句还没到，不预先高亮，列表停在顶上 */
+    $('lyr').style.webkitTransform = 'translateY(0px)';
+    $('lyr').style.transform = 'translateY(0px)';
+    return;
+  }
+  /* 行高和框高都写死在 CSS 里，量一次就够：Chrome 44 上 offsetTop/clientHeight
+     每次读都要把整块歌词重排一遍，而这函数每 250ms 跑一次（掉帧主因之一） */
+  if (!lyrGeom){
+    var boxEl = $('lyr').parentNode;
+    lyrGeom = [boxEl.clientHeight || 180, lines[0].offsetHeight || 34];
+  }
+  var boxH = lyrGeom[0], rowH = lyrGeom[1];
+  var y = Math.max(0, idx * rowH + rowH / 2 - boxH / 2);
+  $('lyr').style.webkitTransform = 'translateY(' + (-y) + 'px)';
+  $('lyr').style.transform = 'translateY(' + (-y) + 'px)';
+}
+function ensureDiscFallback(){
+  var disc = $('mdisc');
+  var fb = disc.querySelector('.mnofallback');
+  if (!fb){
+    fb = document.createElement('div');
+    fb.className = 'mnofallback';
+    fb.textContent = '\u266b';
+    disc.appendChild(fb);
+  }
+  return fb;
+}
+/* 整首歌词单独走 /api/lyrics：1s 推送里只留 nl（行数）+ lrev（文档版本号），
+   一个 (歌, rev) 只取一次；取回来发现已切歌就丢掉，避免旧词盖新词 */
+var lyrReq = { key: '', rev: -2, at: 0 };
+function fetchLyrics(key, rev){
+  lyrReq = { key: key, rev: rev, at: Date.now() };
+  var x = new XMLHttpRequest();
+  x.open('GET', '/api/lyrics?t=' + Date.now(), true);
+  x.onreadystatechange = function(){
+    if (x.readyState !== 4 || x.status !== 200) return;
+    var o;
+    try { o = JSON.parse(x.responseText); } catch(e){ return; }
+    if (!o || !o.key || o.key !== mSongKey) return;
+    mLrc = o.lrc || [];
+    mLrcW = o.w || [];
+    mLrcD = o.wd || [];
+    mLsrc = o.lsrc || '';
+    lyrGeom = null;
+    buildLyr(mLrc);
+  };
+  x.send(null);
+}
+function showMusic(m){
+  var box = $('musicp');
+  if (box.style.display !== 'block') box.style.display = 'block';
+  karaokeOn();
+  box.className = m.playing ? '' : 'paused';
+  $('mtitle').textContent = m.title;
+  $('martist').textContent = m.artist || '';
+  var key = m.title + '|' + m.artist;
+  if (key !== mSongKey){
+    mSongKey = key;
+    if (HAS_GSAP){
+      gsap.from('#mtitle, #martist, .discwrap',
+        { y: 18, autoAlpha: 0, duration: 0.55, stagger: 0.09, ease: 'power3.out', clearProps: 'all' });
+    }
+    var img = $('martimg');
+    img.style.display = 'none';
+    img._retry = 0;
+    var fb = ensureDiscFallback();
+    img.onload = function(){
+      img.onload = null;
+      if (!img.naturalWidth) { img.style.display = 'none'; ensureDiscFallback(); return; }
+      img.style.display = 'block';
+      var f = $('mdisc').querySelector('.mnofallback');
+      if (f && f.parentNode) f.parentNode.removeChild(f);
+    };
+    /* 服务器封面还没就绪（切歌瞬间 thumbnail 常是 None → 404）：
+       先留住 ♫，3s / 7s 各补试一次，别一直空着 */
+    img.onerror = function(){
+      img.style.display = 'none';
+      ensureDiscFallback();
+      if (img._retry >= 2) return;
+      img._retry++;
+      var want = key, n = img._retry;
+      setTimeout(function(){
+        if (mSongKey !== want) return;
+        img.src = '/api/music/art?k=' + encodeURIComponent(want) + '&r=' + n;
+      }, n === 2 ? 4000 : 3000);
+    };
+    img.src = '/api/music/art?k=' + encodeURIComponent(key);
+    /* 切歌先把上一首的词清掉，等 /api/lyrics 拿新的（推送里已经没有 lrc 了） */
+    mLrc = []; mLrcW = []; mLrcD = []; mLsrc = '';
+    buildLyr(mLrc);
+    lyrReq = { key: '', rev: -2, at: 0 };
+  }
+  var lrev = (m.lrev == null) ? -1 : m.lrev;
+  if (lrev >= 0 && (lyrReq.key !== key || lyrReq.rev !== lrev) && Date.now() - lyrReq.at > 4000){
+    fetchLyrics(key, lrev);
+  }
+  var now = Date.now();
+  /* m.age = 这份进度在服务器上已经放了多久（轮询 1s + 推送 1s）。
+     不加它，手机永远从「收到」开始算，就固定慢一个周期 */
+  var age = (m.age > 0 && m.age < 3) ? m.age : 0;
+  var sPos = m.pos + (m.playing ? age : 0);
+  var local = mPlaying ? mPosBase + (now - mPosAt)/1000 : mPosBase;
+  var err = sPos - local;
+  if (!m.playing || Math.abs(err) > 1.0){
+    /* 暂停 / 跳动（拖动进度条、单曲循环）：直接对齐服务端 */
+    mPosBase = sPos; mPosAt = now; mCurPos = sPos;
+  } else {
+    /* 连续播放：误差按比例慢慢吃掉，秒数不会来回跳。
+       以前是 1.5s 容差且只信本地时钟，服务端的固定偏移会一直留着（手机慢 1s+） */
+    mPosBase = local + err * 0.5;
+    mPosAt = now;
+  }
+  mPlaying = m.playing;
+  mDur = m.dur || 0;
+}
+setInterval(function(){
+  if ($('musicp').style.display !== 'block') return;
+  if (mPlaying){
+    var p = mPosBase + (Date.now() - mPosAt)/1000;
+    if (mDur > 0) p = Math.min(p, mDur);
+    mCurPos = p;
+  }
+  renderMusic();
+}, 250);
+function hideMusic(){
+  var box = $('musicp');
+  if (box.style.display !== 'none') box.style.display = 'none';
+  /* 收起时把逐字状态清掉，并停掉 rAF：隐藏还空转就是白烧老手机的核 */
+  karaokeOff();
+  if (kLine && kLine.parentNode) kLine.textContent = kPlain;
+  kLine = null; kSpans = null; kW = null; kD = null; kIdx = -1; kCur = -2;
+}
+
+/* ── 悬浮唱片：音乐页右滑（或停留模式点唱片）收起，轻点展开 ── */
+var fdKey = '';
+var STG_W = 960, STG_H = 432;
+function fdPos(){
+  try{
+    var v = JSON.parse(localStorage.getItem('ppm-fd') || 'null');
+    if (v && v.x >= 4 && v.y >= 4 && v.x < STG_W - 40 && v.y < STG_H - 40) return v;
+  }catch(e){}
+  return { x: STG_W - 72, y: 46 };
+}
+function fdShow(){
+  var box = $('fdisc');
+  if (box.style.display === 'block') return;
+  var p = fdPos();
+  box.style.left = p.x + 'px';
+  box.style.top = p.y + 'px';
+  box.style.display = 'block';
+  fdKey = '';            /* 强制下一帧重配封面 */
+}
+function fdHide(){
+  $('fdisc').style.display = 'none';
+  fdKey = '';
+}
+function fdSync(m){
+  var box = $('fdisc');
+  if (!m || !m.playing){
+    /* 音乐停了悬浮窗也跟着收（恢复播放会再冒出来） */
+    if (box.style.display === 'block') fdHide();
+    return;
+  }
+  if (box.style.display !== 'block') fdShow();
+  var key = m.title + '|' + (m.artist || '');
+  if (key !== fdKey){
+    fdKey = key;
+    var img = $('fdimg');
+    img.onload = function(){
+      if (!img.naturalWidth) return;
+      img.style.display = 'block';
+      $('fdfb').style.display = 'none';
+    };
+    img.onerror = function(){ img.style.display = 'none'; $('fdfb').style.display = 'flex'; };
+    img.src = '/api/music/art?k=' + encodeURIComponent(key);
+  }
+  box.className = '';   /* 能同步到这行说明在放，唱片转起来 */
+}
+/* 手动离开音乐页的唯一入口：左滑 / 停留模式点唱片 */
+function exitToFloat(){
+  hideMusic();
+  mFloated = true;
+  mHiddenByPause = true;
+  mPausedAt = 0;
+  mExitAt = Date.now();
+  if (mLastMu && mLastMu.playing) fdSync(mLastMu);   /* 在放才冒悬浮窗，停着就不用 */
+}
+$('mbtn-play').onclick = function(){ sendCmd('toggle'); };
+$('mbtn-next').onclick = function(){ sendCmd('next'); };
+$('mbtn-prev').onclick = function(){ sendCmd('prev'); };
+/* 音量键 = 系统静音切换（SMTC 管不到音量，服务端走系统多媒体键） */
+$('mbtn-vol').title = '静音切换';
+$('mbtn-vol').onclick = function(){
+  sendCmd('mute');
+  if (HAS_GSAP) gsap.fromTo(this, { scale: 0.82 }, { scale: 1, duration: 0.4, ease: 'back.out(2.2)', clearProps: 'transform' });
+};
+
+/* ── 麦克风直通 ────────────────────────────────────
+   手机只发开关，声音全在 PC 内部走：默认麦克风 → 默认播放设备（WASAPI 共享模式），
+   所以伴奏照常放，人声叠上去。按钮状态一律从数据的 d.mic 回读，不本地猜：
+   点了没生效必须看得出来。
+   ──────────────────────────────────────────────── */
+function micCmd(a, g){
+  var x = new XMLHttpRequest();
+  x.open('POST', '/api/mic', true);
+  x.setRequestHeader('Content-Type', 'application/json');
+  x.send(g == null ? JSON.stringify({action: a}) : JSON.stringify({action: a, gain: g}));
+}
+var LASTMIC = null;
+$('mbtn-mic').onclick = function(){
+  micCmd('toggle');
+  if (HAS_GSAP) gsap.fromTo(this, { scale: 0.82 }, { scale: 1, duration: 0.4, ease: 'back.out(2.2)', clearProps: 'transform' });
+};
+function micStatusText(mi){
+  if (!mi) return '服务端未支持';
+  if (mi.on) return '直通中' + (mi.left ? '，' + Math.ceil(mi.left / 60) + ' 分钟后自动关' : '');
+  return mi.err ? '不可用：' + mi.err : '关闭';
+}
+function applyMic(mi){
+  var b = $('mbtn-mic'), lv = $('miclv'), bar = $('miclvb');
+  LASTMIC = mi || null;
+  if (!b) return;
+  if (!mi){                                  /* 服务端没这功能就别摆个假按钮，电平条也要一起收 */
+    b.style.display = 'none';
+    lv.classList.remove('on');
+    lv.classList.remove('hot');
+    return;
+  }
+  b.style.display = '';
+  if (mi.on){
+    b.classList.add('on');
+    lv.classList.add('on');
+    var v = Math.max(0, Math.min(100, mi.level || 0));
+    bar.style.width = v + '%';
+    /* 伴奏也会被麦克风收到，78 分就报警等于一路红；92 才是真的顶到啸叫边缘 */
+    if (v > 92) lv.classList.add('hot'); else lv.classList.remove('hot');
+    b.title = '麦克风直通：开（增益 ' + Math.round((mi.gain || 0) * 100) + '%）'
+            + (mi.left ? '，' + Math.ceil(mi.left / 60) + ' 分钟后自动关' : '');
+  } else {
+    b.classList.remove('on');
+    lv.classList.remove('on');
+    lv.classList.remove('hot');
+    b.title = mi.err ? '麦克风直通不可用：' + mi.err
+                     : '麦克风直通：点了开始，唱的声音从扬声器出来';
+  }
+  /* 设置页开着的时候，状态行跟着同一份数据走，不用重开面板才刷新 */
+  var st = $('setmicst');
+  if (st && $('setpanel').style.display === 'block') st.textContent = micStatusText(mi);
+}
+
+/* 「停留音乐」模式下，点唱片区域收起为悬浮唱片回仪表盘 */
+(function(){
+  var d = document.querySelector('#musicp .discwrap');
+  if (!d) return;
+  d.title = '点击返回仪表盘';
+  d.style.cursor = 'pointer';
+  d.addEventListener('click', function(){
+    if (SET.stay !== 'stay') return;
+    if (Date.now() - mExitAt < 600) return;   /* 右滑后误触的幽灵 click */
+    exitToFloat();
+  });
+})();
+
+/* 音乐页向左滑 → 回仪表盘，音乐收成悬浮唱片 */
+(function(){
+  var box = $('musicp');
+  var sx = 0, sy = 0, st = 0, skip = false;
+  box.addEventListener('touchstart', function(e){
+    var t = e.changedTouches[0];
+    sx = t.clientX; sy = t.clientY; st = Date.now();
+    /* 控制键上的滑动不算（别误伤切歌/暂停） */
+    skip = !!(e.target.closest && e.target.closest('.mctrls, #btn-set'));
+  }, {passive:true});
+  box.addEventListener('touchend', function(e){
+    if (skip || Date.now() - st > 1200) return;
+    var t = e.changedTouches[0];
+    var dx = t.clientX - sx, dy = t.clientY - sy;
+    if (dx > -60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    e.preventDefault();      /* 顺便压掉随后合成的 click */
+    exitToFloat();
+  }, {passive:false});
+})();
+
+/* 悬浮唱片：拖动换位（落点记住），轻点回音乐页 */
+(function(){
+  var el = $('fdisc');
+  if (!el) return;
+  var sx = 0, sy = 0, moved = false, lastTouch = 0;
+  function open(){
+    mFloated = false;
+    mHiddenByPause = false;
+    mPausedAt = 0;
+    fdHide();
+    if (mLastMu) showMusic(mLastMu);
+  }
+  el.addEventListener('touchstart', function(e){
+    var t = e.changedTouches[0];
+    sx = t.clientX; sy = t.clientY; moved = false;
+  }, {passive:true});
+  el.addEventListener('touchmove', function(e){
+    var t = e.changedTouches[0];
+    if (!moved && Math.abs(t.clientX - sx) + Math.abs(t.clientY - sy) > 8) moved = true;
+    if (!moved) return;
+    e.preventDefault();
+    var ss = window.__stS || 1;
+    var stX = (t.clientX - (window.__stX || 0)) / ss;
+    var stY = (t.clientY - (window.__stY || 0)) / ss;
+    var x = Math.max(4, Math.min(STG_W - 62, stX - 29));
+    var y = Math.max(4, Math.min(STG_H - 62, stY - 29));
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+  }, {passive:false});
+  el.addEventListener('touchend', function(e){
+    e.preventDefault();      /* 压掉合成 click，统一走这里 */
+    lastTouch = Date.now();
+    if (moved){
+      try{ localStorage.setItem('ppm-fd',
+        JSON.stringify({ x: parseFloat(el.style.left), y: parseFloat(el.style.top) })); }catch(err){}
+      return;
+    }
+    open();
+  }, {passive:false});
+  /* 鼠标环境（桌面/无头验证）：轻点等效 */
+  el.addEventListener('click', function(e){
+    e.preventDefault();
+    if (Date.now() - lastTouch < 700) return;
+    open();
+  });
+})();
+
+/* ══ 手柄小窗：游戏页左滑收起成悬浮件，轻点回游戏页（对齐悬浮唱片那套） ══ */
+var gFloated = false, gpLastD = null;
+function fgPos(){
+  try{
+    var v = JSON.parse(localStorage.getItem('ppm-fg') || 'null');
+    if (v && v.x >= 4 && v.y >= 4 && v.x < STG_W - 86 && v.y < STG_H - 58) return v;
+  }catch(e){}
+  return { x: STG_W - 96, y: 46 };
+}
+function fgShow(){
+  var box = $('fgpad');
+  if (box.style.display === 'block') return;
+  var p = fgPos();
+  box.style.left = p.x + 'px';
+  box.style.top = p.y + 'px';
+  box.style.display = 'block';
+}
+function fgHide(){ $('fgpad').style.display = 'none'; }
+/* 收起状态下的每帧更新：音乐页照旧压住，帧率历史照收，整页的重活全跳过 */
+function gpFloatTick(d){
+  if (mFloated){ mFloated = false; fdHide(); }
+  if ($('musicp').style.display === 'block') hideMusic();
+  mHiddenByPause = true;
+  mPausedAt = 0;
+  if (d.game_exe !== gpWallExe){ gpWallExe = d.game_exe; gpWallDone = false; gpHist = []; }
+  var fN = d.fps == null ? null : Number(d.fps);
+  gpHist.push(fN);
+  if (gpHist.length > 60) gpHist.shift();
+  var t = $('fgfps');
+  t.textContent = fN == null ? '--' : Math.round(fN);
+  t.style.color = fN == null ? '#8a93ad' : gpFpsColor(fN);
+}
+function exitGameToFloat(){
+  $('gamep').style.display = 'none';
+  gFloated = true;
+  fgShow();
+  var fN = (gpLastD && gpLastD.fps != null) ? Number(gpLastD.fps) : null;
+  var t = $('fgfps');
+  t.textContent = fN == null ? '--' : Math.round(fN);
+  t.style.color = fN == null ? '#8a93ad' : gpFpsColor(fN);
+}
+function fgOpen(){
+  gFloated = false;
+  fgHide();
+  if (gpLastD) update(gpLastD);   /* 立刻铺满整页，不等下一帧推送 */
+}
+
+/* 游戏页向左滑 → 回仪表盘 */
+(function(){
+  var box = $('gamep');
+  var sx = 0, sy = 0, st = 0;
+  box.addEventListener('touchstart', function(e){
+    var t = e.changedTouches[0];
+    sx = t.clientX; sy = t.clientY; st = Date.now();
+  }, {passive:true});
+  box.addEventListener('touchend', function(e){
+    if (Date.now() - st > 1200) return;
+    var t = e.changedTouches[0];
+    var dx = t.clientX - sx, dy = t.clientY - sy;
+    if (dx > -60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    e.preventDefault();      /* 压掉随后合成的 click */
+    exitGameToFloat();
+  }, {passive:false});
+})();
+
+/* 手柄小窗：拖动换位（落点记住），轻点回游戏页 */
+(function(){
+  var el = $('fgpad');
+  if (!el) return;
+  var sx = 0, sy = 0, moved = false, lastTouch = 0;
+  el.addEventListener('touchstart', function(e){
+    var t = e.changedTouches[0];
+    sx = t.clientX; sy = t.clientY; moved = false;
+  }, {passive:true});
+  el.addEventListener('touchmove', function(e){
+    var t = e.changedTouches[0];
+    if (!moved && Math.abs(t.clientX - sx) + Math.abs(t.clientY - sy) > 8) moved = true;
+    if (!moved) return;
+    e.preventDefault();
+    var ss = window.__stS || 1;
+    var stX = (t.clientX - (window.__stX || 0)) / ss;
+    var stY = (t.clientY - (window.__stY || 0)) / ss;
+    var x = Math.max(4, Math.min(STG_W - 90, stX - 43));
+    var y = Math.max(4, Math.min(STG_H - 62, stY - 29));
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+  }, {passive:false});
+  el.addEventListener('touchend', function(e){
+    e.preventDefault();
+    lastTouch = Date.now();
+    if (moved){
+      try{ localStorage.setItem('ppm-fg',
+        JSON.stringify({ x: parseFloat(el.style.left), y: parseFloat(el.style.top) })); }catch(err){}
+      return;
+    }
+    fgOpen();
+  }, {passive:false});
+  el.addEventListener('click', function(e){
+    e.preventDefault();
+    if (Date.now() - lastTouch < 700) return;
+    fgOpen();
+  });
+})();
+
+/* ══ 设置面板 ═════════════════════════════════ */
+(function(){
+  var panel = $('setpanel'), open = false;
+
+  function fmtLead(v){
+    var s = (v / 1000).toFixed(2);
+    return s.replace(/0$/, '') + 's';           /* 0.12s / 0.2s / 0s */
+  }
+  function refresh(){
+    var segs = $('set-theme').getElementsByTagName('button');
+    for (var i = 0; i < segs.length; i++)
+      segs[i].className = (segs[i].getAttribute('data-v') === SET.theme) ? 'on' : '';
+    var stays = $('set-stay').getElementsByTagName('button');
+    for (var j = 0; j < stays.length; j++)
+      stays[j].className = (stays[j].getAttribute('data-v') === SET.stay) ? 'on' : '';
+    $('set-auto').className = 'setswitch' + (SET.music_auto ? ' on' : '');
+    $('set-kar').className = 'setswitch' + (SET.kar ? ' on' : '');
+    $('setlead').value = SET.lead;
+    $('setleadval').textContent = fmtLead(SET.lead);
+    var mg = Math.round(((LASTMIC && LASTMIC.gain) || 0.25) * 100);
+    $('setmicg').value = Math.max(10, Math.min(90, mg));
+    $('setmicgval').textContent = mg + '%';
+    $('setmicst').textContent = micStatusText(LASTMIC);
+    $('setlsrc').textContent = mLsrc || '—';
+    $('set-ptok').value = pTokGet();
+    $('set-old').className = 'setswitch' + (isOldMode() ? ' on' : '');
+    $('set-alarm').className = 'setswitch' + (SET.alarm ? ' on' : '');
+    extrasRefresh();
+  }
+  function openSettings(){
+    refresh();
+    panel.style.display = 'block';
+    open = true;
+    if (HAS_GSAP) gsap.fromTo('#setcard', { scale: 0.985, opacity: 0 },
+      { scale: 1, opacity: 1, duration: 0.24, ease: 'power3.out', clearProps: 'transform,opacity' });
+  }
+  $('btn-set').onclick = openSettings;
+  function close(){
+    panel.style.display = 'none';
+    open = false;
+  }
+  $('set-close').onclick = close;
+  panel.addEventListener('click', function(e){ if (e.target === panel) close(); });
+  panel.addEventListener('touchstart', function(e){ if (e.target === panel) close(); }, {passive:true});
+
+  $('set-theme').addEventListener('click', function(e){
+    var v = e.target.getAttribute && e.target.getAttribute('data-v');
+    if (!v) return;
+    setTheme(v);
+    refresh();
+  });
+  $('set-auto').onclick = function(){
+    SET.music_auto = !SET.music_auto;
+    setSave();
+    this.className = 'setswitch' + (SET.music_auto ? ' on' : '');
+    if (!SET.music_auto && $('musicp').style.display !== 'block') mHiddenByPause = true;
+  };
+  $('set-kar').onclick = function(){
+    SET.kar = !SET.kar;
+    setSave();
+    this.className = 'setswitch' + (SET.kar ? ' on' : '');
+    if (!SET.kar && (kSpans || kLine)) karaokeMount(-1);
+  };
+  $('setlead').addEventListener('input', function(){
+    SET.lead = parseInt(this.value, 10) || 0;
+    KARAOKE_LEAD = SET.lead / 1000;
+    $('setleadval').textContent = fmtLead(SET.lead);
+    setSave();
+  });
+  /* 增益：拖动时只改数字，停 180ms 才发一次——一路 POST 会把服务端刷屏 */
+  var micGT = 0;
+  $('setmicg').addEventListener('input', function(){
+    var v = parseInt(this.value, 10) || 0;
+    $('setmicgval').textContent = v + '%';
+    if (LASTMIC) LASTMIC.gain = v / 100;
+    clearTimeout(micGT);
+    micGT = setTimeout(function(){ micCmd('gain', v / 100); }, 180);
+  });
+  /* 音乐停止后：自动返回仪表盘 / 停留在音乐界面 */
+  $('set-stay').addEventListener('click', function(e){
+    var v = e.target.getAttribute && e.target.getAttribute('data-v');
+    if (!v) return;
+    SET.stay = v;
+    setSave();
+    refresh();
+    mHiddenByPause = false;
+    mPausedAt = 0;
+    mFloated = false;      /* 换模式就清掉悬浮状态，行为从头算 */
+    fdHide();
+  });
+
+  /* ── 功能 C/D/E/F 新增行 ── */
+  $('set-old').onclick = function(){
+    var on = !isOldMode();
+    try { localStorage.setItem('ppm-old', on ? '1' : '0'); } catch(e){}
+    this.className = 'setswitch' + (on ? ' on' : '');
+    /* 帧率上限、canvas 分辨率、GSAP 是否加载都在启动时定档，改完重载才干净 */
+    setTimeout(function(){ location.reload(); }, 150);
+  };
+  $('set-alarm').onclick = function(){
+    SET.alarm = !SET.alarm;
+    setSave();
+    this.className = 'setswitch' + (SET.alarm ? ' on' : '');
+    alertClear();   /* 关掉立刻收起；打开等下一次推送按规则重新判定 */
+  };
+  $('set-vol').addEventListener('click', function(e){
+    var v = e.target.getAttribute && e.target.getAttribute('data-v');
+    if (v) sendCmd(v);
+  });
+  var pwArm = { v: null, at: 0 };
+  $('set-power').addEventListener('click', function(e){
+    var b = e.target, v = b.getAttribute && b.getAttribute('data-v');
+    if (!v) return;
+    /* 关机/重启要点两下确认，手机放在桌上误触一次不会把机器打掉 */
+    if ((v === 'shutdown' || v === 'restart') && (pwArm.v !== v || Date.now() - pwArm.at > 4000)){
+      pwArm = { v: v, at: Date.now() };
+      var label = b.textContent;
+      b.textContent = '确认?';
+      setTimeout(function(){ if (b.textContent === '确认?') b.textContent = label; }, 4000);
+      return;
+    }
+    pwArm = { v: null, at: 0 };
+    powerAct(v);
+  });
+  $('set-ptok').addEventListener('change', function(){
+    pTokSet(this.value);
+    pwNote('口令已存在本机 localStorage（PC 端 settings.json 里要有一致的 power_token）');
+  });
+})();
+
+/* ══ 首页数据渲染 ═════════════════════════ */
+var mPausedAt = 0, mHiddenByPause = false, PAUSE_BACK_MS = 2500, mSeen = false, mLastMu = null,
+    mFloated = false, mExitAt = 0;
+var PAGE_VER = null;
+/* 游戏页状态（必须在 update 外，放函数内会被每秒重置，历史柱永远只有 1 根） */
+var gpWallExe = null, gpWallDone = false, gpHist = [], gpHistEls = null, gpCtx = null;
+/* 帧率波浪：canvas 平滑曲线 + 半透明面积，按帧率绿/黄/红变色 */
+function gpFpsColor(v){
+  return v < 35 ? '#ff5a5a' : (v < 60 ? '#ffc94d' : '#4dff88');
+}
+/* 数据卡一次写入：文本 + 细轨百分比 + 阈值配色。
+   lo/hi 是量程（显存用 gpu_mem_total_gb 当真分母），warn/hot 传 null 就不配色。
+   只改 width 和 class，不引过渡动画：这台机 52.6% 帧是 jank，常驻动画代价太大。 */
+function gpCell(bid, cid, rid, val, fmt, lo, hi, warn, hot){
+  var b = $(bid), c = $(cid);
+  if (!b || !c) return;
+  var r = $(rid), v = Number(val);
+  if (val == null || !(hi > lo)){
+    b.textContent = '--';
+    if (r) r.style.width = '0%';
+    c.className = c.className.replace(/ (warn|hot)/g, '');
+    return;
+  }
+  b.textContent = fmt(v);
+  if (r) r.style.width = Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100)).toFixed(1) + '%';
+  c.className = c.className.replace(/ (warn|hot)/g, '') +
+                ((hot != null && v >= hot) ? ' hot' : ((warn != null && v >= warn) ? ' warn' : ''));
+}
+function gpDrawWave(){
+  if (!gpCtx){
+    var c = $('gphist');
+    c.width = 1216; c.height = 80;          /* 2x 分辨率防糊 */
+    gpCtx = c.getContext('2d');
+    gpCtx.scale(2, 2);
+  }
+  var W = 608, H = 40, STEP = W / 59;
+  /* 量程自适应：按窗口内最高帧率向上取整到 60 的倍数（至少 90），
+     否则 200fps 的波浪全部钳在满格变成一条顶格直线 */
+  var mx = 0;
+  for (var mi = 0; mi < gpHist.length; mi++){
+    var mv = gpHist[mi];
+    if (mv != null && mv > mx) mx = mv;
+  }
+  var RANGE = Math.max(90, Math.ceil(mx * 1.08 / 60) * 60);
+  gpCtx.clearRect(0, 0, W, H);
+  /* 底部基线 */
+  gpCtx.lineWidth = 1;
+  gpCtx.strokeStyle = 'rgba(170,190,230,0.30)';
+  gpCtx.beginPath();
+  gpCtx.moveTo(0, H - 1);
+  gpCtx.lineTo(W, H - 1);
+  gpCtx.stroke();
+  /* Y 轴刻度：0 / 半量程 / 满量程 三条线 + 左侧数值 */
+  var gpMid = Math.round(RANGE / 2);
+  gpCtx.font = '700 8px Consolas';
+  gpCtx.textAlign = 'left';
+  gpCtx.textBaseline = 'middle';
+  for (var gi = 0; gi < 2; gi++){
+    var gv = gi === 0 ? gpMid : RANGE;
+    var gy = H - 2 - (gv / RANGE) * (H - 6);
+    gpCtx.strokeStyle = 'rgba(170,190,230,0.13)';
+    gpCtx.beginPath();
+    gpCtx.moveTo(0, gy);
+    gpCtx.lineTo(W, gy);
+    gpCtx.stroke();
+    /* 各档数值：mid 放线上方、满量程贴顶、0 贴底，互不重叠 */
+    var ty = gi === 0 ? gy - 6 : Math.max(2, gy - 6);
+    gpCtx.fillStyle = 'rgba(157,177,230,0.60)';
+    gpCtx.fillText(String(gv), 3, ty);
+  }
+  gpCtx.fillStyle = 'rgba(157,177,230,0.60)';
+  gpCtx.fillText('0', 3, H - 7);
+  /* 收集有效点：x 位置固定 60 槽，最新在右；断口（无数据段）自然断开 */
+  var pts = [];
+  for (var i = 0; i < gpHist.length; i++){
+    var v = gpHist[i];
+    if (v == null || v <= 0) continue;
+    var x = (60 - gpHist.length + i) * STEP;
+    pts.push([x, H - 2 - Math.min(1, v / RANGE) * (H - 6), v]);
+  }
+  if (!pts.length) return;
+  var segs = [], cur = [];
+  for (var j = 0; j < pts.length; j++){
+    if (j > 0 && pts[j][0] - pts[j - 1][0] > STEP * 1.6){
+      segs.push(cur);
+      cur = [];
+    }
+    cur.push(pts[j]);
+  }
+  if (cur.length) segs.push(cur);
+  for (var s = 0; s < segs.length; s++){
+    var p = segs[s], sum = 0;
+    for (var k2 = 0; k2 < p.length; k2++) sum += p[k2][2];
+    var col = gpFpsColor(sum / p.length);
+    if (p.length < 2){                       /* 孤点画个小圆 */
+      gpCtx.fillStyle = col;
+      gpCtx.beginPath();
+      gpCtx.arc(p[0][0], p[0][1], 2, 0, Math.PI * 2);
+      gpCtx.fill();
+      continue;
+    }
+    /* 半透明面积 */
+    gpCtx.beginPath();
+    gpCtx.moveTo(p[0][0], H - 1);
+    for (var k3 = 0; k3 < p.length; k3++) gpCtx.lineTo(p[k3][0], p[k3][1]);
+    gpCtx.lineTo(p[p.length - 1][0], H - 1);
+    gpCtx.closePath();
+    gpCtx.fillStyle = col == '#4dff88' ? 'rgba(77,255,136,0.14)'
+                    : (col == '#ffc94d' ? 'rgba(255,201,77,0.14)' : 'rgba(255,90,90,0.14)');
+    gpCtx.fill();
+    /* 平滑曲线（中点二次贝塞尔） */
+    gpCtx.beginPath();
+    gpCtx.moveTo(p[0][0], p[0][1]);
+    for (var k4 = 1; k4 < p.length - 1; k4++){
+      var xc = (p[k4][0] + p[k4 + 1][0]) / 2;
+      var yc = (p[k4][1] + p[k4 + 1][1]) / 2;
+      gpCtx.quadraticCurveTo(p[k4][0], p[k4][1], xc, yc);
+    }
+    gpCtx.lineTo(p[p.length - 1][0], p[p.length - 1][1]);
+    gpCtx.strokeStyle = col;
+    gpCtx.lineWidth = 2;
+    gpCtx.stroke();
+    /* 最新点一个亮点 */
+    gpCtx.fillStyle = col;
+    gpCtx.beginPath();
+    gpCtx.arc(p[p.length - 1][0], p[p.length - 1][1], 2.5, 0, Math.PI * 2);
+    gpCtx.fill();
+  }
+}
+var RAM_CELLS = 30;
+var CORE_BY_I = [];   /* 核心槽位 → DOM，由 apply_cal 的行主序排布填充，跨帧复用 */
+
+function setOnline(on){
+  $('pill').className = on ? 'pill' : 'pill off';
+}
+function paintRail(el, p){
+  p = Math.max(0, Math.min(100, p));
+  el.style.width = p + '%';
+  el.style.background = grad(loadLv(p), 90);
+}
+function setRail(el, v){
+  if (!el) return;
+  var p = Math.max(0, Math.min(100, v || 0));
+  el._v = p;                       /* 记下真实值，自检结束时按它对位 */
+  if (introRun) return;            /* 自检期间由 GSAP 接管 */
+  paintRail(el, p);
+}
+/* 百分比读数：只改文本节点，保住后面的 <u>%</u> */
+function paintPct(el, v){
+  if (!el) return;
+  if (el.firstChild && el.firstChild.nodeType === 3) el.firstChild.nodeValue = v;
+  else el.innerHTML = v + '<u>%</u>';
+  if (v > 88) el.classList.add('hot'); else el.classList.remove('hot');
+}
+/* 内存储格：n 格点亮 */
+function paintCells(n){
+  var els = $('ramcells').getElementsByTagName('i');
+  for (var i = 0; i < els.length; i++){
+    var e = els[i], base = e.className.replace(/\s*\bon\b/g, '');
+    e.className = i < n ? (base + ' on') : base;
+  }
+}
+/* 超阈值只改读数颜色，不改整条轨的色相 */
+function markHot(el, v){
+  if (!el) return;
+  if (v != null && v > 88) el.classList.add('hot');
+  else el.classList.remove('hot');
+}
+
+/* 内存储格 */
+(function buildCells(){
+  var h = '';
+  for (var i = 0; i < RAM_CELLS; i++){
+    h += '<i class="lv' + (loadLv((i + 1) / RAM_CELLS * 100) + 1) + '"></i>';
+  }
+  $('ramcells').innerHTML = h;
+})();
+
+/* ══ 起步自检：油门到底 → 指针打满 → 回弹到真实值 ══════
+   只在每次页面载入后跑一次；跑完把控制权交回 step()/setRail() */
+var introRun = false, introDone = false, ramOn = 0, cpuPct = 0, gpuPct = 0;
+var ramPct = 0, ramHtml = '';
+
+function railList(){
+  var a = [], i, e;
+  ['cpubar', 'gpubar', 'swapbar'].forEach(function(id){ e = $(id); if (e) a.push(e); });
+  var cs = $('cores').getElementsByTagName('i');
+  for (i = 0; i < cs.length; i++) a.push(cs[i]);
+  return a;
+}
+
+function runIntro(){
+  introDone = true;
+  if (!HAS_GSAP) return;
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+  var rails = railList();
+  var cpuT = dialCpu.tgt == null ? 0 : dialCpu.tgt;
+  var gpuT = dialGpu.tgt == null ? 0 : dialGpu.tgt;
+  var csave = [dialCpu.o.c1, dialCpu.o.c2, dialCpu.o.glow, dialCpu.o.numColor];
+  var gsave = [dialGpu.o.c1, dialGpu.o.c2, dialGpu.o.glow, dialGpu.o.numColor];
+  var cellN = $('ramcells').getElementsByTagName('i').length;
+
+  introRun = true;
+  document.body.classList.add('race');
+  dialCpu.lock = dialGpu.lock = true;
+  dialCpu.intro = dialGpu.intro = true;
+
+  var cpuV = {v:0}, gpuV = {v:0}, cellV = {v:0}, cpuPV = {v:0}, gpuPV = {v:0}, ramPV = {v:0};
+  var railP = rails.map(function(el){ return {el:el, v:0, t:(el._v || 0)}; });
+
+  function dCpu(){ dialCpu.cur = Math.max(0, cpuV.v); dialCpu.draw(); }
+  function dGpu(){ dialGpu.cur = Math.max(0, gpuV.v); dialGpu.draw(); }
+  function rAll(){ for (var i = 0; i < railP.length; i++) paintRail(railP[i].el, railP[i].v); }
+  function cAll(){ paintCells(Math.max(0, Math.round(cellV.v))); }
+  function pAll(){ paintPct($('cpul'), Math.max(0, Math.round(cpuPV.v))); paintPct($('gpul'), Math.max(0, Math.round(gpuPV.v))); }
+  function rPct(){ paintPct($('ramv'), Math.max(0, Math.round(ramPV.v))); }
+
+  /* 先归零再起跑，避免真实值闪一帧 */
+  dCpu(); dGpu(); rAll(); cAll(); pAll(); rPct();
+
+  var safety = null;
+  function finish(){
+    if (!introRun) return;
+    introRun = false;
+    if (safety){ clearTimeout(safety); safety = null; }
+    dialCpu.lock = dialGpu.lock = false;
+    dialCpu.intro = dialGpu.intro = false;
+    dialCpu.o.c1 = csave[0]; dialCpu.o.c2 = csave[1];
+    dialCpu.o.glow = csave[2]; dialCpu.o.numColor = csave[3];
+    dialGpu.o.c1 = gsave[0]; dialGpu.o.c2 = gsave[1];
+    dialGpu.o.glow = gsave[2]; dialGpu.o.numColor = gsave[3];
+    dialCpu.cur = cpuT; dialCpu.draw();
+    dialGpu.cur = gpuT; dialGpu.draw();
+    for (var i = 0; i < railP.length; i++) paintRail(railP[i].el, railP[i].t);
+    paintCells(ramOn);
+    paintPct($('cpul'), cpuPct); paintPct($('gpul'), gpuPct);
+    if (ramHtml) $('ramv').innerHTML = ramHtml;
+    document.body.classList.remove('race');
+  }
+  /* 兜底：动画若被中断（页面切后台、补间异常），4 秒后强制交还控制权，
+     否则条和指针会永远停在自检状态 */
+  safety = setTimeout(finish, 4000);
+
+  var tl = gsap.timeline({ onComplete: finish });
+
+  /* ① 给油：加速曲线，不是匀速爬 */
+  tl.to(cpuV, {v:100, duration:0.72, ease:'power2.in', onUpdate:dCpu}, 0);
+  tl.to(gpuV, {v:100, duration:0.72, ease:'power2.in', onUpdate:dGpu}, 0.05);
+  tl.to(railP, {v:100, duration:0.72, ease:'power2.in', onUpdate:rAll}, 0);
+  tl.to(cellV, {v:cellN, duration:0.72, ease:'power2.in', onUpdate:cAll}, 0);
+  tl.to(cpuPV, {v:100, duration:0.72, ease:'power2.in', onUpdate:pAll}, 0);
+  tl.to(gpuPV, {v:100, duration:0.72, ease:'power2.in', onUpdate:pAll}, 0.05);
+  tl.to(ramPV, {v:100, duration:0.72, ease:'power2.in', onUpdate:rPct}, 0);
+  /* 车头随之一沉 */
+  tl.to('.bezel', {scale:1.005, duration:0.6, ease:'power2.in'}, 0);
+  tl.to('.bezel', {scale:1, duration:0.5, ease:'power2.out', clearProps:'transform'}, 0.66);
+
+  /* ② 顶点略顿，③ 松油：落到目标后两次轻微回弹再稳住 */
+  function rebound(obj, from, to, at, onUpd, maxAmp){
+    var travel = Math.abs(from - to);
+    var a1 = Math.max(0.8, Math.min(maxAmp, travel * 0.16));  /* 第一次：越过目标 */
+    var a2 = a1 * 0.36;                                        /* 第二次：反向小幅越回 */
+    tl.to(obj, {v:to - a1, duration:0.34, ease:'power2.out', onUpdate:onUpd}, at);
+    tl.to(obj, {v:to + a2, duration:0.26, ease:'sine.inOut', onUpdate:onUpd}, at + 0.34);
+    tl.to(obj, {v:to, duration:0.50, ease:'power2.inOut', onUpdate:onUpd}, at + 0.60);
+  }
+
+  rebound(cpuV, 100, cpuT, 0.92, dCpu, 5);
+  rebound(gpuV, 100, gpuT, 0.95, dGpu, 5);
+  rebound(cpuPV, 100, cpuPct, 0.92, pAll, 5);
+  rebound(gpuPV, 100, gpuPct, 0.95, pAll, 5);
+  rebound(ramPV, 100, ramPct, 0.92, rPct, 5);
+  rebound(cellV, cellN, ramOn, 0.92, cAll, 1.6);
+  railP.forEach(function(p, i){
+    rebound(p, 100, p.t, 0.90 + i * 0.015, rAll, 6);
+  });
+
+  window.__introTL = tl;   /* 调试用句柄：便于在控制台核对时间轴进度 */
+}
+
+function update(d){
+  lastDataAt = Date.now();
+  standbyOff();
+  if (d.spec && d.spec.length) applySpec(d.spec);   /* 整包/轮询里带的频谱也画柱子（轻帧走 applySpec 不经过这里） */
+  sparkPush(d);
+  alertCheck(d);
+  applyMic(d.mic);
+
+  /* 页面文件改过就自动重载：WebView 不会自己重新请求 */
+  if (d.ver){
+    if (PAGE_VER === null) PAGE_VER = d.ver;
+    else if (d.ver !== PAGE_VER){ PAGE_VER = d.ver; location.reload(); return; }
+  }
+
+  /* ── 游戏模式：进入后压住音乐页，省掉整套音乐 DOM 开销 ── */
+  var gaming = d.mode === 'gaming';
+  if (gaming && gFloated){
+    gpLastD = d;
+    gpFloatTick(d);
+  } else if (gaming){
+    gpLastD = d;
+    if (mFloated){ mFloated = false; fdHide(); }
+    if ($('musicp').style.display === 'block') hideMusic();
+    mHiddenByPause = true;
+    mPausedAt = 0;
+    $('gamep').style.display = 'block';
+    /* 海报背景：换游戏（exe 变化）才重置，PID 抖动不清历史；
+       新图预载完成后再切换，避免加载空窗一闪一闪 */
+    if (d.game_exe !== gpWallExe){
+      gpWallExe = d.game_exe;
+      gpWallDone = false;
+      gpHist = [];
+    }
+    if (!gpWallDone && d.game_exe){
+      var gpUrl = '/api/game/wall?k=' + encodeURIComponent(d.game_exe);
+      var gpImg = new Image();
+      gpImg.onload = function(){
+        if (gpWallExe === d.game_exe){
+          $('gpwall').style.backgroundImage = 'url(' + gpUrl + ')';
+          gpWallDone = true;
+        }
+      };
+      gpImg.onerror = function(){
+        /* 没壁纸（404）就保持纯色底，本局不再反复请求 */
+        gpWallDone = true;
+      };
+      gpImg.src = gpUrl;
+    }
+    $('gpname').textContent = d.game_name || '--';
+    $('gpfps').textContent = d.fps == null ? '--' : Math.round(Number(d.fps));
+    var fN = d.fps == null ? null : Number(d.fps);
+    $('gpfps').style.color = fN == null ? '#8a93ad'
+      : (fN < 35 ? '#ff5a5a' : (fN < 60 ? '#ffc94d' : '#4dff88'));
+    /* 帧率历史：60 格每秒推一格，画成 FPS 下方的波浪曲线 */
+    gpHist.push(fN);
+    if (gpHist.length > 60) gpHist.shift();
+    gpDrawWave();
+    $('gplow').textContent = d.fps_1low == null ? '--' : Math.round(Number(d.fps_1low));
+    $('gpft').textContent = d.frame_ms == null ? '--' : Number(d.frame_ms).toFixed(1) + 'ms';
+    $('gppid').textContent = d.game_pid == null ? '--' : d.game_pid;
+    /* 本局时长：服务端只给开局时刻，秒数本地推，不占推送包 */
+    $('gpdur').textContent = d.game_start ? fmtDur(Date.now() / 1000 - d.game_start) : '--';
+    /* 双温度做大卡；其余六项走小卡。功耗/电压是绝对量，只给量程不配色 */
+    var gpGmTot = d.gpu_mem_total_gb || 8;
+    gpCell('gpct', 'gpc-ct', 'gpr-ct', d.cpu_temp, function(v){ return Math.round(v) + '°C'; }, 0, 100, 85, 95);
+    gpCell('gpgt', 'gpc-gt', 'gpr-gt', d.gpu_temp, function(v){ return Math.round(v) + '°C'; }, 0, 100, 85, 95);
+    gpCell('gpcl', 'gpc-cl', 'gpr-cl', d.cpu_percent, function(v){ return Math.round(v) + '%'; }, 0, 100, 90, 98);
+    gpCell('gpgl', 'gpc-gl', 'gpr-gl', d.gpu_load, function(v){ return Math.round(v) + '%'; }, 0, 100, 90, 98);
+    gpCell('gpram', 'gpc-ram', 'gpr-ram', d.ram_percent, function(v){ return Math.round(v) + '%'; }, 0, 100, 88, 95);
+    gpCell('gpcp', 'gpc-cp', 'gpr-cp', d.cpu_power_w, function(v){ return Number(v).toFixed(1) + 'W'; }, 0, 150, null, null);
+    gpCell('gpgm', 'gpc-gm', 'gpr-gm', d.gpu_mem_used_gb, function(v){ return Number(v).toFixed(1) + 'G'; }, 0, gpGmTot, gpGmTot * 0.85, gpGmTot * 0.95);
+    gpCell('gpv', 'gpc-v', 'gpr-v', d.cpu_volt_v, function(v){ return Number(v).toFixed(3) + 'V'; }, 0.8, 1.5, null, null);
+    $('gpdn').textContent = '↓ ' + (d.net_down_mbps == null ? '--' : Number(d.net_down_mbps).toFixed(2)) + ' Mbps';
+    $('gpup').textContent = '↑ ' + (d.net_up_mbps == null ? '--' : Number(d.net_up_mbps).toFixed(2)) + ' Mbps';
+    var gpNow = new Date();
+    $('gpclock').textContent = (gpNow.getHours() < 10 ? '0' : '') + gpNow.getHours() + ':' +
+                               (gpNow.getMinutes() < 10 ? '0' : '') + gpNow.getMinutes();
+  } else if ($('gamep').style.display === 'block' || gFloated){
+    $('gamep').style.display = 'none';
+    gFloated = false;      /* 退出游戏模式：手柄小窗跟着收，下次进对局重新铺满页 */
+    fgHide();
+  }
+  if (!gaming){
+  /* ── 音乐 ── */
+  var mu = d.music;
+  var muFirst = !mSeen;
+  if (mu && mu.title) mSeen = true;
+  if (mu && mu.title) mLastMu = mu;   /* 「停留音乐」模式结束后要能回显最后一首 */
+  if (mu && mu.title){
+    if (mFloated){
+      /* 右滑收成悬浮唱片：页面不占屏，数据照常同步 */
+      fdSync(mu);
+    } else if (muFirst && !mu.playing && !mu.hold){
+      /* 页面刚打开、本来就没在放：SMTC 仍会报上一首的标题，
+         这时不能先闪 2.5 秒音乐界面，直接按「已隐藏」处理等播放恢复 */
+      hideMusic();
+      mHiddenByPause = true;
+      mPausedAt = 0;
+    } else if (mHiddenByPause && !mu.playing){
+      /* 保持隐藏，等恢复播放 */
+    } else if (SET.music_auto === false && $('musicp').style.display !== 'block'){
+      /* 设置里关了「自动进入」：不主动弹出，之前已经开着就不打断 */
+      mHiddenByPause = true;
+      mPausedAt = 0;
+    } else {
+      showMusic(mu);
+      mHiddenByPause = false;
+      if (mu.playing || mu.hold){
+        mPausedAt = 0;
+      } else if (!mPausedAt){
+        mPausedAt = Date.now();
+      } else if (SET.stay !== 'stay' && Date.now() - mPausedAt > PAUSE_BACK_MS){
+        hideMusic();
+        mHiddenByPause = true;
+        mPausedAt = 0;
+      }
+    }
+  } else if (SET.stay === 'stay' && mLastMu && !mHiddenByPause && !mFloated){
+    /* 「停留音乐」：歌曲结束/会话消失后画面冻结在最后一首，点唱片手动返回 */
+    showMusic(mLastMu);
+  } else {
+    hideMusic();
+    /* 停留模式下手动退出过（点了唱片），就别自己又弹回来 */
+    if (!(SET.stay === 'stay' && mLastMu) && !mFloated) mHiddenByPause = false;
+    mPausedAt = 0;
+  }
+  }   /* !gaming：游戏模式跳过整套音乐页逻辑 */
+
+  /* ── 顶栏 ── */
+  setOnline(true);
+  $('host').textContent = d.hostname || 'PC';
+  $('uptime').textContent = fmtUp(d.uptime_s);
+
+  /* ── 主表 / 卫星表：弧线随温度走同一套色阶 ── */
+  var ctLv = tempLv(d.cpu_temp), gtLv = tempLv(d.gpu_temp);
+  dialCpu.o.c1 = LV[ctLv][0]; dialCpu.o.c2 = LV[ctLv][1]; dialCpu.o.glow = GLOW[ctLv];
+  dialCpu.o.numColor = hotInk(d.cpu_temp, 88);
+  dialCpu.set(d.cpu_temp == null ? null : Math.round(d.cpu_temp));
+  dialGpu.o.c1 = LV[gtLv][0]; dialGpu.o.c2 = LV[gtLv][1]; dialGpu.o.glow = GLOW[gtLv];
+  dialGpu.o.numColor = hotInk(d.gpu_temp, 88);
+  dialGpu.set(d.gpu_temp == null ? null : Math.round(d.gpu_temp));
+
+  /* ── 侧栏规格 ── */
+  $('sp1').innerHTML = (d.cpu_power_w == null ? '--' : Number(d.cpu_power_w).toFixed(1)) + '<em>W</em>';
+  $('sp2').innerHTML = (d.cpu_clock_mhz == null ? '--' : (d.cpu_clock_mhz/1000).toFixed(2)) + '<em>GHz</em>';
+  /* 电压：Vcore 变化在 0.7~1.4V 之间，三位小数才看得出波动 */
+  $('sp3').innerHTML = (d.cpu_volt_v == null ? '--' : Number(d.cpu_volt_v).toFixed(3)) + '<em>V</em>';
+
+  /* ── 负载 ── */
+  var cl = d.cpu_percent == null ? 0 : d.cpu_percent;
+  setRail($('cpubar'), cl);
+  cpuPct = Math.round(cl);
+  if (!introRun) paintPct($('cpul'), cpuPct);
+
+  var gl = d.gpu_load == null ? 0 : d.gpu_load;
+  setRail($('gpubar'), gl);
+  gpuPct = Math.round(gl);
+  if (!introRun) paintPct($('gpul'), gpuPct);
+
+  /* ── 内存 ── */
+  if (d.ram_percent != null){
+    var r = d.ram_percent;
+    ramPct = Math.round(r);
+    ramHtml = ramPct + '<u>%</u> · ' + d.ram_used_gb + '/' + d.ram_total_gb + 'G';
+    var on = Math.round(r / 100 * RAM_CELLS);
+    ramOn = on;
+    if (!introRun){ paintCells(on); $('ramv').innerHTML = ramHtml; markHot($('ramv'), r); }
+  }
+  if (d.swap_percent != null){
+    setRail($('swapbar'), d.swap_percent);
+    $('swapv').textContent = d.swap_percent + '%';
+  }
+
+  /* ── 网络 ── */
+  if (d.net_down_mbps != null){
+    var dn = Number(d.net_down_mbps) || 0, upn = Number(d.net_up_mbps) || 0;
+    $('ndown').textContent = '↓ ' + dn.toFixed(2);
+    $('nup').textContent = '↑ ' + upn.toFixed(2);
+    if (!histInit){
+      histInit = true;
+      for (var k = 0; k < SLOTS; k++){ histD.push(dn); histU.push(upn); }
+    } else {
+      histD.push(dn); histU.push(upn);
+      if (histD.length > SLOTS){ histD.shift(); histU.shift(); }
+    }
+    drawNet();
+  } else {
+    $('ndown').textContent = '↓ --';
+    $('nup').textContent = '↑ --';
+  }
+
+  /* ── 核心 ── */
+  if (d.cpu_per_core && d.cpu_per_core.length){
+    var n = d.cpu_per_core.length;
+    if ($('cores').childNodes.length !== n){
+      /* 行主序：DOM 按列填充（列优先），所以槽位 i(列优先填充) ↔ 核心 (行*COLS+列)。
+         12 线程 → 3 列 × 4 行；8 → 3×3；4 → 2×2；16 → 4×4 */
+      var COLS = n <= 4 ? 2 : (n <= 12 ? 3 : (n <= 16 ? 4 : 8));
+      var ROWS = Math.ceil(n / COLS), PITCH = 20, GAPX = 20;
+      var h = '';
+      CORE_BY_I = [];
+      for (var i = 0; i < n; i++){
+        var k = (i % ROWS) * COLS + Math.floor(i / ROWS);
+        if (k >= n){ h += '<div class="core" style="visibility:hidden"></div>'; continue; }
+        h += '<div class="core" data-i="' + k + '"><span class="cn">C' + k + '</span>'
+           + '<div class="rail"><i id="cb' + k + '"></i></div><span class="cv">--</span></div>';
+      }
+      $('cores').innerHTML = h;
+      $('cores').style.height = (ROWS * PITCH) + 'px';
+      var cw = 'calc((100% - ' + ((COLS - 1) * GAPX) + 'px) / ' + COLS + ')';
+      var els = $('cores').children;
+      for (var j = 0; j < els.length; j++){
+        els[j].style.height = PITCH + 'px';
+        els[j].style.width = cw;
+        if (els[j].getAttribute('data-i') != null) CORE_BY_I[+els[j].getAttribute('data-i')] = els[j];
+      }
+      $('coresub').textContent = n + ' 线程';
+    }
+    for (var i = 0; i < n; i++){
+      var v = d.cpu_per_core[i];
+      setRail($('cb' + i), v);
+      var cvEl = CORE_BY_I[i] ? CORE_BY_I[i].getElementsByClassName('cv')[0] : null;
+      if (cvEl){
+        cvEl.textContent = Math.round(v) + '%';
+        if (v > 88) cvEl.classList.add('hot'); else cvEl.classList.remove('hot');
+      }
+    }
+  }
+
+  /* ── 磁盘 ── */
+  if (d.disks && d.disks.length){
+    var h = '';
+    for (var i = 0; i < d.disks.length; i++){
+      var dk = d.disks[i];
+      h += '<div class="dk"><span class="m">' + dk.mount + '</span>'
+         + '<div class="rail"><i style="width:' + dk.percent + '%;background:' + grad(loadLv(dk.percent), 90) + '"></i></div>'
+         + '<span class="n' + (dk.percent > 88 ? ' nhot' : '') + '" style="color:' + LV[loadLv(dk.percent)][0] + '"><b>' + dk.used_gb + '</b><span class="tot">/' + dk.total_gb + 'G</span> ' + Math.round(dk.percent) + '%</span></div>';
+    }
+    $('disks').innerHTML = h;
+    $('disksub').textContent = d.disks.length + ' 卷';
+    /* 两卷时行高 22（同参考版）；卷多时均分 64px 可用高度，保证不出框 */
+    var dks = $('disks').children;
+    var dkH = dks.length <= 2 ? 22 : Math.max(12, Math.floor(64 / dks.length));
+    for (var q = 0; q < dks.length; q++) dks[q].style.height = dkH + 'px';
+  }
+
+  /* 首帧不跑补间：先落位，之后才启用过渡动画 */
+  if (document.body.classList.contains('boot')){
+    setTimeout(function(){ document.body.classList.remove('boot'); }, 80);
+  }
+
+  /* 数据到位、元素都在了，才起跑自检（只跑一次） */
+  if (!introDone) runIntro();
+}
+
+function poll(){
+  var xhr = new XMLHttpRequest();
+  xhr.open('GET', '/api/stats?t=' + (new Date()).getTime(), true);
+  xhr.onreadystatechange = function(){
+    if (xhr.readyState === 4){
+      if (xhr.status === 200){
+        try { var o = JSON.parse(xhr.responseText); setWsPort(o.ws_port); update(o); } catch(e){}
+      } else {
+        setOnline(false);
+      }
+    }
+  };
+  xhr.send(null);
+}
+/* ── WebSocket 实时推送（失败自动退回 HTTP 轮询） ── */
+var ws = null, pollTimer = null, wsRetry = null;
+/* 端口跟着服务走：本机跑第二个实例对照验证时不用改页面 */
+var WS_PORT = 8124;
+function setWsPort(p){
+  p = p | 0;
+  if (!p || p === WS_PORT) return;
+  WS_PORT = p;
+  if (ws){ try { ws.close(); } catch(e){} }   /* onclose 会用新端口重连 */
+}
+function startPoll(){
+  if (pollTimer) return;
+  pollTimer = setInterval(poll, 2000);
+  poll();
+}
+function stopPoll(){
+  if (pollTimer){ clearInterval(pollTimer); pollTimer = null; }
+}
+var wsFail = 0;
+function wsBackoff(){
+  /* 连不上就退避 3s→6s→12s→24s→48s→60s：PC 关着的时候别把老手机耗在不停重连上。
+     期间先用 HTTP 轮询顶上，页面不能空着 */
+  startPoll();
+  wsFail++;
+  if (wsRetry) clearTimeout(wsRetry);
+  wsRetry = setTimeout(connectWS, Math.min(60000, 3000 * (1 << Math.min(5, wsFail - 1))));
+}
+function connectWS(){
+  var proto = (location.protocol === 'https:') ? 'wss:' : 'ws:';
+  var url = proto + '//' + location.hostname + ':' + WS_PORT;
+  var s;
+  /* 构造失败（WebView 没有 WebSocket / 端口还没起）也得重试：
+     早先是直接 return，手机比服务先醒过来就永远停在 2s 轮询 */
+  try { s = new WebSocket(url); } catch(e){ wsBackoff(); return; }
+  ws = s;
+  var wd = setTimeout(function(){          /* 握手卡死（连上不回）兜底：8s 没 open 就重连 */
+    try { if (s.readyState !== 1) s.close(); } catch(e){}
+  }, 8000);
+  s.onopen = function(){ clearTimeout(wd); stopPoll(); setOnline(true); wsFail = 0; };
+  s.onmessage = function(ev){
+    try {
+      var o = JSON.parse(ev.data);
+      if (o && o.spec && !o.ts) applySpec(o.spec);   /* 轻帧：只画柱子，整包 DOM 不碰 */
+      else update(o);                                 /* 整包里已带 spec，update 内部处理 */
+    } catch(e){}
+  };
+  s.onerror = function(){ try { s.close(); } catch(e){} };
+  s.onclose = function(){
+    clearTimeout(wd);
+    if (ws === s) ws = null;
+    startPoll();
+    wsBackoff();
+  };
+}
+startPoll();
+connectWS();
+
+/* ── 舞台等比缩放：960x540 设计稿适配任意视口 ── */
+var STAGE = $('stage');
+function fitStage(){
+  var s = Math.min(window.innerWidth / STG_W, window.innerHeight / STG_H);
+  var ox = Math.round((window.innerWidth - STG_W * s) / 2);
+  var oy = Math.round((window.innerHeight - STG_H * s) / 2);
+  var tf = 'translate(' + ox + 'px,' + oy + 'px) scale(' + s + ')';
+  STAGE.style.webkitTransform = tf;
+  STAGE.style.transform = tf;
+  window.__stS = s; window.__stX = ox; window.__stY = oy;
+}
+fitStage();
+window.addEventListener('resize', fitStage);
+window.addEventListener('orientationchange', function(){ setTimeout(fitStage, 200); });
+
+/* ══ 功能 E：近 5 分钟环形曲线（CPU / GPU / 下行）═════════════
+   60 点、每 5s 一格，只画一个小 canvas：老手机上这比再挂一套图表便宜得多，
+   也不会像 DOM 柱子那样每格都触发重排。 */
+var SPK = { n: 60, cpu: [], gpu: [], net: [], at: 0, ctx: null, w: 0, h: 30 };
+function sparkPush(d){
+  var now = Date.now();
+  if (SPK.at && now - SPK.at < 5000) return;
+  SPK.at = now;
+  function push(arr, v){ arr.push(v == null ? null : v); if (arr.length > SPK.n) arr.shift(); }
+  push(SPK.cpu, d.cpu_percent);
+  push(SPK.gpu, d.gpu_load);
+  push(SPK.net, d.net_down_mbps);
+  sparkDraw();
+}
+function sparkDraw(){
+  var cv = $('gspark');
+  if (!cv || !cv.parentNode) return;
+  if (!SPK.ctx){
+    SPK.w = cv.parentNode.clientWidth || 118;
+    SPK.ctx = ctxOf(cv, SPK.w, SPK.h);
+  }
+  var c = SPK.ctx, W = SPK.w, H = SPK.h, i, x;
+  c.clearRect(0, 0, W, H);
+  c.strokeStyle = TH.line2; c.lineWidth = 1;
+  c.beginPath(); c.moveTo(0, Math.round(H * 0.5) + 0.5); c.lineTo(W, Math.round(H * 0.5) + 0.5); c.stroke();
+  function series(arr, col, lw){
+    var on = false;
+    c.strokeStyle = col; c.lineWidth = lw;
+    c.beginPath();
+    for (i = 0; i < arr.length; i++){
+      var v = arr[i];
+      if (v == null){ on = false; continue; }
+      x = W * i / (SPK.n - 1);
+      var y = H - 1 - Math.max(0, Math.min(1, v / 100)) * (H - 3);
+      if (!on){ c.moveTo(x, y); on = true; } else c.lineTo(x, y);
+    }
+    c.stroke();
+  }
+  /* 下行速率按本段峰值归一，只铺底部一半高度：看的是趋势不是绝对值 */
+  var nmax = 0;
+  for (i = 0; i < SPK.net.length; i++) if (SPK.net[i] > nmax) nmax = SPK.net[i];
+  if (nmax > 0.05){
+    c.fillStyle = TH.dark ? 'rgba(69,180,127,0.16)' : 'rgba(18,128,74,0.12)';
+    c.beginPath(); c.moveTo(0, H);
+    for (i = 0; i < SPK.net.length; i++){
+      var nv = SPK.net[i] == null ? 0 : SPK.net[i];
+      c.lineTo(W * i / (SPK.n - 1), H - (nv / nmax) * (H * 0.5));
+    }
+    c.lineTo(W * (SPK.net.length - 1) / (SPK.n - 1), H);
+    c.closePath(); c.fill();
+  }
+  series(SPK.gpu, TH.clay, 1.2);
+  var lastCpu = null;
+  for (i = SPK.cpu.length - 1; i >= 0; i--) if (SPK.cpu[i] != null){ lastCpu = SPK.cpu[i]; break; }
+  series(SPK.cpu, LV[loadLv(lastCpu)][1], 1.8);
+  if (lastCpu != null){
+    c.font = '700 9px ' + SANS;
+    c.textAlign = 'right';
+    c.fillStyle = TH.mut;
+    c.fillText(Math.round(lastCpu) + '%', W - 1, 9);
+  }
+}
+setInterval(function(){ if (SPK.cpu.length) sparkDraw(); }, 1000);
+
+/* ══ 功能 C：报警（CPU/GPU 过热、风扇停转、磁盘将满、掉线）══════
+   连续两次越界才报（采样毛刺不算），报完 60s 内不再重复震；点 × 静默 10 分钟。
+   navigator.vibrate 从 Chrome 32 就有，Chrome 44 可用。 */
+var AL = { hit: {}, mute: {}, buzz: 0 };
+var DISK_FREE_MIN = 10;   /* GB：低于这个剩余量才报磁盘，百分比在 1T 盘上没意义 */
+try { AL.mute = JSON.parse(localStorage.getItem('almute') || '{}') || {}; } catch(e){ AL.mute = {}; }
+/* 点红条静默这一条规则；同一类反复被关说明不是急事，静默时长翻倍（上限 80 分钟），
+   存 localStorage 是因为页面会随 ver 重载，不然一刷新就又被弹回来 */
+function alertMute(name){
+  var m = AL.mute[name] || { n: 0, t: 0 };
+  m.n = Math.min(m.n + 1, 4);
+  m.t = Date.now() + 600000 * (1 << (m.n - 1));
+  AL.mute[name] = m;
+  try { localStorage.setItem('almute', JSON.stringify(AL.mute)); } catch(e){}
+}
+function muted(name){
+  var m = AL.mute[name];
+  return !!m && Date.now() < m.t;
+}
+function rule(name, bad, txt){
+  AL.hit[name] = bad ? (AL.hit[name] || 0) + 1 : 0;
+  if (AL.hit[name] < 2 || muted(name)) return null;
+  AL.cur = name;
+  return txt;
+}
+function buzz(){
+  try { if (navigator.vibrate) navigator.vibrate([220, 90, 220]); } catch(e){}
+  document.body.className = document.body.className.replace(/\s*alarm/, '') + ' alarm';
+  setTimeout(function(){
+    document.body.className = document.body.className.replace(/\s*alarm/, '');
+  }, 2700);
+}
+/* 报警条占的是顶栏左边那段空档（机器名/在线/运行/齿轮），右边 112px 留给时钟，
+   所以报警时那几个必须藏起来，否则是被红条切一半而不是干净的替换 */
+function alertVis(on){
+  $('alert').className = on ? 'on' : '';
+  document.body.className = document.body.className.replace(/\s*alerton/, '') + (on ? ' alerton' : '');
+}
+function alertShow(txt, name){
+  var el = $('alert');
+  $('alerttxt').textContent = txt;
+  if (name) AL.cur = name;
+  if (!SET.alarm) return;
+  if (!el.className){ alertVis(true); AL.buzz = Date.now(); buzz(); }
+  else if (Date.now() - AL.buzz > 60000){ AL.buzz = Date.now(); buzz(); }
+}
+function alertClear(){ if ($('alert').className) alertVis(false); }
+/* 整条红条都是按钮：老手机上让人瞄右上角那十几个像素的叉，等于关不掉 */
+$('alert').onclick = function(){ alertMute(AL.cur || 'disk'); alertClear(); };
+function alertCheck(d){
+  if (!SET.alarm){ alertClear(); return; }
+  var msg = null, i;
+  msg = msg || rule('cpu', d.cpu_temp != null && d.cpu_temp >= 85, 'CPU 过热 ' + Math.round(d.cpu_temp) + '°C');
+  msg = msg || rule('gpu', d.gpu_temp != null && d.gpu_temp >= 88, 'GPU 过热 ' + Math.round(d.gpu_temp) + '°C');
+  /* 磁盘看剩余绝对值而不是百分比：954G 的盘 97% 还剩 31G，用百分比会天天报，
+     真正要担心的只剩不下 10G 的时候 */
+  var bad = null, free;
+  if (d.disks) for (i = 0; i < d.disks.length; i++){
+    free = d.disks[i].total_gb - d.disks[i].used_gb;
+    if (free < DISK_FREE_MIN){ bad = d.disks[i]; break; }
+  }
+  msg = msg || rule('disk', !!bad, bad ? (bad.mount + ' 盘只剩 ' + Math.max(0, Math.round(free)) + 'G') : null);
+  /* 风扇：只有「之前转过、现在读 0」且机器已经热了才报，否则显卡低温停转是正常策略 */
+  var fk = Object.keys(d.fans || {}), f0 = 0, fseen = 0;
+  for (i = 0; i < fk.length; i++){
+    var fv = d.fans[fk[i]];
+    if (fv == null) continue;
+    if (fv > 0) fseen++; else f0++;
+  }
+  msg = msg || rule('fan', fk.length > 0 && f0 > 0 && fseen === 0 && d.cpu_temp >= 75,
+                    '风扇读数 0（CPU ' + Math.round(d.cpu_temp || 0) + '°C）');
+  msg = msg || rule('fps', d.mode === 'gaming' && d.fps != null && d.fps < 12, '帧率骤降 ' + Math.round(d.fps) + ' FPS');
+  msg ? alertShow(msg) : alertClear();
+}
+/* 掉线单独看：数据断流 8s 以上（页面此时会滑到待机时钟） */
+setInterval(function(){
+  if (muted('offline')) return;
+  if (lastDataAt && Date.now() - lastDataAt > 8000) alertShow('PC 连接断开，正在重试', 'offline');
+  else if ($('alert').className && $('alerttxt').textContent.indexOf('连接断开') === 0) alertClear();
+}, 2000);
+
+/* ══ 功能 D：手机端电源控制（口令只在手机本机和 /api/power 之间走）══
+   口令来自 PC 端 settings.json 的 power_token；PC 没设的话服务端直接 403。 */
+function pTokGet(){ try { return localStorage.getItem('ppm-ptok') || ''; } catch(e){ return ''; } }
+function pTokSet(v){ try { localStorage.setItem('ppm-ptok', v || ''); } catch(e){} }
+function isOldMode(){
+  try { var f = localStorage.getItem('ppm-old');
+        if (f === '1') return true; if (f === '0') return false; } catch(e){}
+  return window.__OLDDROID === true;
+}
+function pwNote(t){
+  var el = $('pwnote');
+  el.textContent = t;
+  el.style.display = t ? 'block' : 'none';
+}
+function powerAct(a){
+  var t = pTokGet();
+  if (!t){ pwNote('还没填口令：PC 端 settings.json 设好 power_token，再把同一个口令填到上面'); return; }
+  var x = new XMLHttpRequest();
+  x.open('POST', '/api/power', true);
+  x.setRequestHeader('Content-Type', 'application/json');
+  x.onreadystatechange = function(){
+    if (x.readyState !== 4) return;
+    var o = null;
+    try { o = JSON.parse(x.responseText); } catch(e){}
+    if (x.status === 200 && o && o.ok) pwNote('已执行：' + (o.msg || a));
+    else pwNote('未执行：' + ((o && o.err) || ('HTTP ' + x.status)));
+  };
+  x.send(JSON.stringify({ action: a, token: t }));
+}
+function fmtDur(s){
+  s = Math.max(0, Math.floor(s || 0));
+  var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return h ? (h + 'h' + (m < 10 ? '0' : '') + m + 'm') : (m + 'm' + (s % 60 < 10 ? '0' : '') + (s % 60) + 's');
+}
+function p2(n){ return (n < 10 ? '0' : '') + n; }
+function loadSess(){
+  var x = new XMLHttpRequest();
+  x.open('GET', '/api/game/sessions?t=' + Date.now(), true);
+  x.onreadystatechange = function(){
+    if (x.readyState !== 4 || x.status !== 200) return;
+    var o;
+    try { o = JSON.parse(x.responseText); } catch(e){ return; }
+    var lst = (o && o.list) || [], h = '', i;
+    if (!lst.length){
+      $('set-sess').innerHTML = '<div><span>还没有完整一局的记录</span></div>';
+      return;
+    }
+    for (i = 0; i < lst.length && i < 5; i++){
+      var s = lst[i], dt = new Date((s.start || 0) * 1000);
+      h += '<div><span>' + escTxt(s.name || s.exe || '—') + ' ' + p2(dt.getHours()) + ':' + p2(dt.getMinutes()) + '</span>'
+         + '<span><b>' + fmtDur(s.dur_s) + '</b> 均' + (s.avg == null ? '--' : Math.round(s.avg))
+         + ' 低' + (s.low1 == null ? '--' : Math.round(s.low1)) + '</span></div>';
+    }
+    h += '<div><span>今日合计</span><span><b>' + fmtDur(o.today_s || 0) + '</b> ' + (o.rounds || 0) + ' 局</span></div>';
+    $('set-sess').innerHTML = h;
+  };
+  x.send(null);
+}
+/* ══ 功能 F：数据源自检 —— 四条降级路径以前全是静默 print，出问题只能瞎猜 ══ */
+function srcRow(name, ok, txt){
+  return '<div><span><i class="st ' + ok + '"></i>' + name + '</span><b>' + escTxt(txt) + '</b></div>';
+}
+function loadSelf(){
+  var x = new XMLHttpRequest();
+  x.open('GET', '/api/selftest?t=' + Date.now(), true);
+  x.onreadystatechange = function(){
+    if (x.readyState !== 4 || x.status !== 200) return;
+    var o;
+    try { o = JSON.parse(x.responseText); } catch(e){ return; }
+    function age(v, live, idle){
+      if (v == null) return idle ? ['warn', '未采集'] : ['off', '无数据'];
+      var s = Math.round(v);
+      if (s <= (live || 6)) return ['', s + 's 前'];
+      if (s <= 60) return ['warn', s + 's 前'];
+      return ['off', Math.floor(s / 60) + 'min 前'];
+    }
+    var src = o.src || {}, th = o.threads || {}, rs = o.restarts || {}, h = '';
+    var dead = [], k;
+    for (k in th) if (th[k] === false) dead.push(k);
+    var rn = 0;
+    for (k in rs) rn += rs[k];
+    h += srcRow('采样线程', dead.length ? 'off' : '', (dead.length ? '断了 ' + dead.join('/') : Object.keys(th).length + ' 条在跑') + (rn ? ' · 重起 ' + rn : ''));
+    var a = age(src.smtc);
+    h += srcRow('音乐 SMTC', a[0], (o.music ? '有会话 · ' : '无会话 · ') + a[1]);
+    a = age(src.lx);
+    h += srcRow('洛雪 API', o.lx_ok ? a[0] : 'off', (o.lx_ok ? '在线 :' + o.lx_port : '连不上') + ' · ' + a[1]);
+    a = age(src.lhm);
+    h += srcRow('硬件监控', a[0], a[1] + '（LibreHardwareMonitor）');
+    a = age(src.pm, 5, true);
+    h += srcRow('帧率 PresentMon', a[0], o.ws_clients ? a[1] : '未在游戏中/无帧');
+    a = age(src.spec, 3, true);
+    h += srcRow('音频频谱', a[0], (o.spec_bands || 0) + ' 段 · ' + a[1]);
+    h += srcRow('推送', o.ws_clients ? '' : 'warn', o.ws_clients ? (o.ws_clients + ' 个客户端在线') : '无连接（走轮询）');
+    h += srcRow('歌词', mLrc.length ? '' : 'warn', mLrc.length ? (o.lyric_lines + ' 行') : (o.lyric_lines ? o.lyric_lines + ' 行(未取)' : '无'));
+    h += srcRow('电源控制', o.power_on ? '' : 'warn', o.power_on ? '已开启' : 'PC 未设口令');
+    var ua = /Chrome\/(\d+)/.exec(navigator.userAgent);
+    h += srcRow('WebView', ua && +ua[1] >= 55 ? '' : 'warn', ua ? 'Chrome ' + ua[1] : navigator.userAgent.slice(0, 18));
+    h += srcRow('服务地址', '', (o.lan_ip || '?') + ':' + o.port);
+    $('set-self').innerHTML = h;
+  };
+  x.send(null);
+}
+function extrasRefresh(){
+  loadSess();
+  loadSelf();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>待机时钟</title>
+<style>
+* { margin:0; padding:0; -webkit-box-sizing:border-box; box-sizing:border-box; }
+html, body { width:100%; height:100%; overflow:hidden; }
+body {
+  background:
+    radial-gradient(ellipse at 50% 40%, rgba(60,70,80,0.22) 0%, rgba(0,0,0,0.6) 100%),
+    repeating-linear-gradient(90deg, #17191c 0px, #1b1e21 1px, #15171a 2px, #191b1e 3px),
+    #101214;
+  font-family:'Segoe UI',Helvetica,Arial,sans-serif;
+}
+.wrap { position:absolute; left:0; right:0; top:50%; -webkit-transform:translateY(-50%); transform:translateY(-50%); text-align:center; }
+.clock { display:inline-block; white-space:nowrap; font-size:0; }
+.digit { position:relative; display:inline-block; width:62px; height:92px; margin:0 2px;
+  overflow:hidden; background:linear-gradient(180deg,#20252a,#0d0f12);
+  border:1px solid #000; border-radius:8px; vertical-align:top; }
+.num { display:block; height:92px; line-height:92px; text-align:center;
+  font:700 54px/92px Consolas,'Courier New',monospace; color:#ffd166;
+  text-shadow:0 0 14px rgba(255,209,102,0.55), 0 0 30px rgba(255,209,102,0.25); }
+.digit:after { content:''; position:absolute; left:0; right:0; top:45px; height:2px; background:#000; z-index:4; }
+.flip { position:absolute; left:0; top:0; width:100%; height:46px; overflow:hidden; z-index:3;
+  background:linear-gradient(180deg,#20252a,#14171a);
+  -webkit-transform-origin:50% 100%; transform-origin:50% 100%;
+  -webkit-backface-visibility:hidden; backface-visibility:hidden; visibility:hidden; }
+.flip span { display:block; height:92px; line-height:92px; text-align:center;
+  font:700 54px/92px Consolas,'Courier New',monospace; color:#ffd166;
+  text-shadow:0 0 14px rgba(255,209,102,0.55), 0 0 30px rgba(255,209,102,0.25); }
+.flipping .flip { visibility:visible; -webkit-animation:fp .3s ease-in forwards; animation:fp .3s ease-in forwards; }
+@-webkit-keyframes fp { 0%{-webkit-transform:rotateX(0)} 100%{-webkit-transform:rotateX(-90deg)} }
+@keyframes fp { 0%{transform:rotateX(0)} 100%{transform:rotateX(-90deg)} }
+.sep { display:inline-block; width:20px; text-align:center; font:700 48px/92px Consolas,monospace;
+  color:#5c6670; vertical-align:top; line-height:92px; text-shadow:0 1px 0 #000; }
+.date { margin-top:26px; font-size:17px; color:#8f9aa3; letter-spacing:3px;
+  text-shadow:0 1px 0 rgba(255,255,255,0.05); }
+.screw { position:absolute; width:10px; height:10px; border-radius:50%;
+  background:radial-gradient(circle at 35% 30%, #6a7076 0%, #3a3f45 45%, #101214 100%);
+  box-shadow:inset 0 1px 1px rgba(255,255,255,0.25), 0 1px 2px rgba(0,0,0,0.8); }
+.screw:after { content:''; position:absolute; left:1px; right:1px; top:50%; height:1px; background:#000;
+  box-shadow:0 1px 0 rgba(255,255,255,0.15); }
+</style>
+</head>
+<body>
+<span class="screw" style="left:10px;top:10px;"></span><span class="screw" style="right:10px;top:10px;"></span>
+<span class="screw" style="left:10px;bottom:10px;"></span><span class="screw" style="right:10px;bottom:10px;"></span>
+<div class="wrap">
+  <div class="clock" id="clock"></div>
+  <div class="date" id="date"></div>
+</div>
+<script>
+function $(id){ return document.getElementById(id); }
+function pad(n){ return n<10 ? '0'+n : ''+n; }
+function build(){
+  var h = '', i;
+  for (i=0; i<6; i++){
+    h += '<div class="digit" id="d'+i+'" data-v="0"><div class="num">0</div><div class="flip"><span>0</span></div></div>';
+    if (i === 1 || i === 3) h += '<span class="sep">:</span>';
+  }
+  $('clock').innerHTML = h;
+}
+function setD(id, ch){
+  var el = $(id);
+  if (!el || el.getAttribute('data-v') === ch) return;
+  el.querySelector('.flip span').textContent = el.getAttribute('data-v') || '0';
+  el.querySelector('.num').textContent = ch;
+  el.setAttribute('data-v', ch);
+  el.className = 'digit flipping';
+  setTimeout(function(){ el.className = 'digit'; }, 320);
+}
+var wk = ['日','一','二','三','四','五','六'];
+function tick(){
+  var d = new Date();
+  var s = pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+  for (var i=0; i<6; i++) setD('d'+i, s.charAt(i));
+  $('date').textContent = d.getFullYear() + '年' + (d.getMonth()+1) + '月' + d.getDate() + '日  星期' + wk[d.getDay()];
+}
+build(); tick();
+setInterval(tick, 1000);
+</script>
+</body>
+</html>

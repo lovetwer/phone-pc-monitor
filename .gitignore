@@ -1,0 +1,31 @@
+# ── 构建产物 ──
+server-cs/bin/
+server-cs/obj/
+server-cs/out/
+app-native/build/
+*.apk
+*.apk.idsig
+*.keystore
+*.pdb
+*.dll
+
+# ── 本地调试脚手架的产物（脚本本身保留）──
+_tools/chrome-prof/
+_tools/chrome-prof2/
+_tools/*.png
+_tools/*.jpg
+_tools/*.json
+_tools/*.log
+_tools/*.out
+_tools/*.err
+_tools/*.txt
+_tools/real_prefs.xml
+_tools/real_prefs_cs.xml
+server-cs/_ui_parity.png
+
+# ── 第三方二进制：PresentMon 需自行下载，不入库 ──
+server-cs/tools/PresentMon.exe
+
+# ── 旧版快照与本机记忆，不属于本项目 ──
+_legacy/
+.workbuddy-ai/

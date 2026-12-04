@@ -1,0 +1,30 @@
+{
+  "_comment": "游戏进程白名单：检测到下列任一进程在运行就进入游戏模式并采集帧率。条目可以是 '进程名' 字符串，也可以是 {'exe':'进程名','name':'显示名'} 对象（name 会优先显示在游戏页顶部，不填则用游戏窗口标题，再退回进程名）。改完保存即可生效，不用重启服务。",
+  "games": [
+    {"exe": "leagueclient.exe", "name": "英雄联盟"},
+    {"exe": "leagueclientux.exe", "name": "英雄联盟"},
+    {"exe": "league of legends.exe", "name": "英雄联盟", "main": true},
+    {"exe": "crossfire.exe", "name": "穿越火线", "main": true},
+    "cs2.exe",
+    "valorant.exe",
+    "dota2.exe",
+    "minecraft.exe",
+    "javaw.exe",
+    "gta5.exe",
+    "gtav.exe",
+    "eldenring.exe",
+    "sekiro.exe",
+    "stardew valley.exe",
+    "hl2.exe",
+    "left4dead2.exe",
+    "yuanshen.exe",
+    "genshinimpact.exe",
+    "starrail.exe",
+    "zenlesszonezero.exe",
+    "deltaforce.exe",
+    "marvel rivals.exe"
+  ],
+  "poll_interval_s": 2,
+  "fps_exit_delay_s": 8,
+  "wall_interval_s": 5
+}

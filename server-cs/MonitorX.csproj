@@ -1,0 +1,70 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWindowsForms>true</UseWindowsForms>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>MonitorX</AssemblyName>
+    <RootNamespace>MonitorX</RootNamespace>
+    <Version>1.0.0</Version>
+    <ApplicationIcon>assets\monitorx.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- 工作站 GC：默认的 server GC 会按核心数开一堆堆，12 核机器上白吃几十 MB -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+    <!-- 发布命令见 README（单文件自包含 + R2R） -->
+    <PublishSingleFile Condition="'$(RuntimeIdentifier)' != ''">true</PublishSingleFile>
+    <!--
+      单文件压缩关掉：exe 从 264MB 降到 102MB，但常驻 WorkingSet 从 117MB 涨到 327MB
+      （压缩后程序集必须解压进内存，不能按需映射），直接击穿 §8 的 ≤120MB 门槛。
+      安装包体积交给 Inno Setup 的 LZMA 去压，不在 exe 上做。
+    -->
+    <EnableCompressionInSingleFile Condition="'$(RuntimeIdentifier)' != ''">false</EnableCompressionInSingleFile>
+    <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>
+    <!-- 发布产物目录必须排除，否则 out\web 会被当成内容再拷进 out\out\web（越滚越深） -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);out\**;bin\**;obj\**</DefaultItemExcludes>
+    <!--
+      R2R 关掉：实测 264MB→195MB，常驻 WorkingSet 117MB→104MB，冷启动只多约 200ms。
+      这台机器 12 核，JIT 成本可以忽略，内存和体积更值钱。
+    -->
+    <PublishReadyToRun Condition="'$(RuntimeIdentifier)' != ''">false</PublishReadyToRun>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.4" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="Serilog" Version="4.0.2" />
+    <PackageReference Include="Serilog.Sinks.File" Version="6.0.0" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 调试输出时把前端、PresentMon、托盘图标一起带出去 -->
+    <None Update="web\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="tools\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="assets\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!--
+    发布时 tools/ 和 tray/ 走 None 的 CopyToPublishDirectory 拷不过去（实测 out/ 里只有 web/），
+    这里在 Publish 之后显式补一次，别指望隐式拷贝。
+  -->
+  <Target Name="CopyRuntimeAssets" AfterTargets="Publish">
+    <ItemGroup>
+      <_ToolsFiles Include="$(MSBuildProjectDirectory)\tools\*.*" />
+      <_TrayFiles Include="$(MSBuildProjectDirectory)\assets\*.*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_ToolsFiles)" DestinationFolder="$(PublishDir)tools" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_TrayFiles)" DestinationFolder="$(PublishDir)assets" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>
