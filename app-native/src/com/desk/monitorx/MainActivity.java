@@ -142,10 +142,20 @@ public class MainActivity extends Activity implements Net.Sink {
     @Override
     protected void onPause() {
         super.onPause();
+        if (Stream.isOpen()) Stream.suspend();
         stopDiscovery();
         running = false;
         mh.removeCallbacks(ticker);
         tickerQueued = false;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (Stream.isOpen()) {
+            Stream.close();
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override
@@ -339,6 +349,11 @@ public class MainActivity extends Activity implements Net.Sink {
         // 窗口镜像页同理
         if (Mirror.busy()) {
             Mirror.touch(e.getActionMasked(), x, y);
+            if (Mirror.streamWanted) {
+                Mirror.streamWanted = false;
+                Mirror.close();
+                Stream.open(this);
+            }
             forceDraw();
             return true;
         }

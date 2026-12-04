@@ -17,6 +17,9 @@ import org.json.JSONObject;
 public final class Mirror {
     public static volatile boolean want = false;
 
+    /** 「整屏串流」按钮被点中（MainActivity 消费后清零并切到 Stream）。 */
+    public static volatile boolean streamWanted = false;
+
     /** 列表 0 / 镜像 1。 */
     private static volatile int mode = 0;
 
@@ -125,6 +128,10 @@ public final class Mirror {
             }
             return;
         }
+        if (x >= 725 && x <= 855 && y >= 24 && y <= 64) {
+            streamWanted = true;                        // 整屏串流（先于 × 与行选择判定）
+            return;
+        }
         if ((x - 912) * (x - 912) + (y - 44) * (y - 44) <= 30 * 30) {
             close();
             return;
@@ -171,9 +178,17 @@ public final class Mirror {
         c.restoreToCount(save);
     }
 
+    /** 顶栏右侧的「整屏串流」按钮（725..855, 24..64），列表态与镜像态共用。 */
+    private static void drawStreamBtn(Canvas c) {
+        Ui.rr(c, 725, 24, 855, 64, 10, Ui.dark ? 0x26FFFFFF : 0x14000000);
+        Ui.rrs(c, 725, 24, 855, 64, 10, Ui.cardBorder, 1.2f);
+        Ui.txtC(c, "整屏串流", 790, 44, 15, Ui.ink, Ui.SANS);
+    }
+
     /** 窗口列表态。 */
     private static void drawList(Canvas c) {
         Ui.txtL(c, "窗口镜像", 36, 46, 24, Ui.ink, Ui.SANS_B);
+        drawStreamBtn(c);
         Ui.txtC(c, "×", 912, 44, 26, Ui.dkNameC, Ui.SANS);
 
         Ui.txtL(c, "电脑窗口", 36, 88, 14, Ui.dkNameC, Ui.SANS);
@@ -206,6 +221,7 @@ public final class Mirror {
     /** 全屏镜像态。 */
     private static void drawView(Canvas c) {
         Ui.txtL(c, ellipsize(viewTitle, 700), 36, 46, 20, Ui.ink, Ui.SANS_B);
+        drawStreamBtn(c);
         Ui.txtC(c, "×", 912, 44, 26, Ui.dkNameC, Ui.SANS);
 
         Bitmap bm = frame;
