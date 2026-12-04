@@ -8,8 +8,10 @@ using MonitorX.Core;
 namespace MonitorX.Collect;
 
 /// <summary>
-/// 天气实况（手机待机钟左侧）：ip-api 定位 + open-meteo 取当前温度/天气码，无密钥。
-/// 半小时刷一次；失败保留上一次的值。
+/// 天气实况（手机待机钟左侧）：open-meteo 取当前温度/天气码，无密钥。
+/// 定位：settings.json 的 weather_city（手机设置页可填）优先，走 open-meteo 地理编码；
+/// 空着才用 ip-api 按 IP 猜——IP 定位经常偏到别的城市，是「天气不准」的大头。
+/// 10 分钟刷一次；失败保留上一次的值。
 /// </summary>
 public static class WeatherLoop
 {
@@ -22,19 +24,34 @@ public static class WeatherLoop
         {
             try { Fetch(); }
             catch (Exception e) { Log.Info("天气刷新失败：" + e.Message); }
-            Thread.Sleep(30 * 60 * 1000);
+            Thread.Sleep(10 * 60 * 1000);
         }
     }
 
     static void Fetch()
     {
-        var geo = Http.GetStringAsync("http://ip-api.com/json/?fields=status,lat,lon,city&lang=zh-CN")
-            .GetAwaiter().GetResult();
-        using var g = JsonDocument.Parse(geo);
-        if (g.RootElement.GetProperty("status").GetString() != "success") return;
-        double lat = g.RootElement.GetProperty("lat").GetDouble();
-        double lon = g.RootElement.GetProperty("lon").GetDouble();
-        string city = g.RootElement.GetProperty("city").GetString() ?? "";
+        double lat, lon;
+        string city = "";
+
+        if (!string.IsNullOrWhiteSpace(AppSettings.WeatherCity))
+        {
+            // 手动城市：地理编码拿坐标。失败就整体跳过，别偷偷换成 IP 定位的错城市
+            if (!Geocode(AppSettings.WeatherCity, out lat, out lon, out city))
+            {
+                Log.Info("天气城市地理编码失败：" + AppSettings.WeatherCity);
+                return;
+            }
+        }
+        else
+        {
+            var geo = Http.GetStringAsync("http://ip-api.com/json/?fields=status,lat,lon,city&lang=zh-CN")
+                .GetAwaiter().GetResult();
+            using var g = JsonDocument.Parse(geo);
+            if (g.RootElement.GetProperty("status").GetString() != "success") return;
+            lat = g.RootElement.GetProperty("lat").GetDouble();
+            lon = g.RootElement.GetProperty("lon").GetDouble();
+            city = g.RootElement.GetProperty("city").GetString() ?? "";
+        }
 
         var url = "https://api.open-meteo.com/v1/forecast?latitude=" +
                   lat.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) +
@@ -55,6 +72,34 @@ public static class WeatherLoop
             ["icon"] = icon,
         });
         Log.Info($"天气：{city} {temp:0.#}° {text}");
+    }
+
+    /// <summary>城市名 → 坐标（open-meteo 地理编码，中文名即可）。</summary>
+    static bool Geocode(string name, out double lat, out double lon, out string city)
+    {
+        lat = lon = 0;
+        city = name;
+        try
+        {
+            var url = "https://geocoding-api.open-meteo.com/v1/search?name=" +
+                      Uri.EscapeDataString(name.Trim()) + "&count=1&language=zh&format=json";
+            var s = Http.GetStringAsync(url).GetAwaiter().GetResult();
+            using var g = JsonDocument.Parse(s);
+            if (!g.RootElement.TryGetProperty("results", out var results) ||
+                results.ValueKind != JsonValueKind.Array || results.GetArrayLength() == 0)
+                return false;
+            var r = results[0];
+            lat = r.GetProperty("latitude").GetDouble();
+            lon = r.GetProperty("longitude").GetDouble();
+            string? n = r.TryGetProperty("name", out var nm) ? nm.GetString() : null;
+            if (!string.IsNullOrWhiteSpace(n)) city = n!;
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log.Info("地理编码失败：" + e.Message);
+            return false;
+        }
     }
 
     static (string Text, string Icon) CodeText(int code) => code switch

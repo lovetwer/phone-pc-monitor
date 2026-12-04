@@ -728,10 +728,13 @@ public final class Ui {
     }
 
     // ── 天气小图标（待机钟与面板顶栏共用）：太阳 / 云 / 阴 / 雾 / 雨 / 雪 / 雷 ──
+    // 颜色跟天气走：晴=琥珀、雨=蓝、雪=冰蓝、雷=琥珀电、多云=黄日露头；
+    // 云体沿用调用方传入的 color（主题灰），深浅底都压得住。
     public static void weatherIcon(Canvas c, String icon, float cx, float cy, float r, int color) {
+        final int sun = 0xFFF2B84B, rainC = 0xFF4C9BD6, snowC = 0xFF88C4E8;
         P.setShader(null);
-        P.setColor(color);
         if ("sun".equals(icon)) {
+            P.setColor(sun);
             P.setStyle(Paint.Style.FILL);
             c.drawCircle(cx, cy, r * 0.52f, P);
             P.setStyle(Paint.Style.STROKE);
@@ -745,6 +748,7 @@ public final class Ui {
             return;
         }
         if ("fog".equals(icon)) {
+            P.setColor(color);
             P.setStyle(Paint.Style.STROKE);
             P.setStrokeWidth(r * 0.2f);
             for (int i = -1; i <= 1; i++) {
@@ -757,12 +761,15 @@ public final class Ui {
         if ("cloud".equals(icon) || "overcast".equals(icon)) {
             P.setStyle(Paint.Style.FILL);
             float sr = r * 0.34f, ox = "cloud".equals(icon) ? r * 0.55f : r * 0.45f;
-            P.setColor((color & 0x00FFFFFF) | (0x55 << 24));
+            P.setColor("cloud".equals(icon)
+                    ? (sun & 0x00FFFFFF) | (0x88 << 24)     // 多云：云后露黄日
+                    : (color & 0x00FFFFFF) | (0x55 << 24));
             c.drawCircle(cx + ox, cy - r * 0.55f, sr, P);
             P.setColor(color);
         }
         weatherCloud(c, cx, cy - r * 0.1f, r * 0.92f, color);
         if ("rain".equals(icon)) {
+            P.setColor(rainC);
             P.setStyle(Paint.Style.STROKE);
             P.setStrokeWidth(r * 0.17f);
             for (int i = -1; i <= 1; i++) {
@@ -770,6 +777,7 @@ public final class Ui {
                 c.drawLine(x, cy + r * 0.52f, x - r * 0.2f, cy + r * 0.98f, P);
             }
         } else if ("snow".equals(icon)) {
+            P.setColor(snowC);
             P.setStyle(Paint.Style.STROKE);
             P.setStrokeWidth(r * 0.15f);
             for (int i = -1; i <= 1; i++) {
@@ -778,6 +786,7 @@ public final class Ui {
                 c.drawLine(x, y - s, x, y + s, P);
             }
         } else if ("storm".equals(icon)) {
+            P.setColor(sun);
             P.setStyle(Paint.Style.STROKE);
             P.setStrokeWidth(r * 0.18f);
             PATH.reset();

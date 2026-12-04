@@ -18,6 +18,9 @@ public static class AppSettings
     public static double StandbyHold { get; private set; } = 15.0;
     public static string PowerToken { get; private set; } = "";
 
+    /// <summary>天气手动城市（open-meteo 地理编码）；空 = 按 IP 自动定位。</summary>
+    public static string WeatherCity { get; private set; } = "";
+
     /// <summary>游戏历史保留天数（game_sessions.json 超期条目自动清理）。</summary>
     public static int HistoryRetentionDays { get; private set; } = 90;
 
@@ -46,6 +49,10 @@ public static class AppSettings
                 // 老明文在下一次 Save() 时自动迁移成密文。
                 if (tv.TryGetValue<string>(out var s)) PowerToken = SecretStore.Unprotect((s ?? "").Trim()).Trim();
             }
+            if (node.TryGetPropertyValue("weather_city", out var wc) && wc is JsonValue wcv)
+            {
+                if (wcv.TryGetValue<string>(out var ws)) WeatherCity = (ws ?? "").Trim();
+            }
             if (node.TryGetPropertyValue("history_retention_days", out var rd) && rd is JsonValue rv)
             {
                 if (rv.TryGetValue<int>(out var d)) HistoryRetentionDays = Math.Clamp(d, 1, 3650);
@@ -68,6 +75,7 @@ public static class AppSettings
             {
                 ["standby_hold"] = StandbyHold,
                 ["power_token"] = SecretStore.Protect(PowerToken),
+                ["weather_city"] = WeatherCity,
                 ["history_retention_days"] = HistoryRetentionDays,
                 ["max_file_mb"] = MaxFileMb,
             };
@@ -96,9 +104,11 @@ public static class AppSettings
     {
         ["standby_hold"] = StandbyHold,
         ["power_on"] = !string.IsNullOrEmpty(PowerToken),
+        ["weather_city"] = WeatherCity,
     };
 
     public static void SetHold(double v) => StandbyHold = Math.Clamp(v, HoldMin, HoldMax);
+    public static void SetWeatherCity(string v) => WeatherCity = (v ?? "").Trim();
     public static void SetHistoryRetentionDays(int v) => HistoryRetentionDays = Math.Clamp(v, 1, 3650);
     public static void SetMaxFileMb(double v) => MaxFileMb = Math.Clamp(v, 0.1, 1024);
     public static void SetPowerToken(string v) => PowerToken = (v ?? "").Trim();

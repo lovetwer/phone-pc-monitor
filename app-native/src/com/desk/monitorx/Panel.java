@@ -304,7 +304,8 @@ public final class Panel {
     // 铬层重烘条件：主题变了，或核心/磁盘数量变了，或低功耗档切了（曲线是逐帧画的，不进铬层）
     private int bakeTheme = -1, bakeCores = -1, bakeDisks = -1, bakeOld = -1;
 
-    private final PanelAnim.NumFx cpuNumFx = new PanelAnim.NumFx(), gpuNumFx = new PanelAnim.NumFx();
+    private final PanelAnim.RollNum cpuRoll = new PanelAnim.RollNum(), gpuRoll = new PanelAnim.RollNum();
+    private static final String[] DIGITS = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
 
     private static int oldBit() { return Cfg.get().oldMode ? 1 : 0; }
 
@@ -790,32 +791,51 @@ public final class Panel {
             c.drawCircle(cx, cy, big ? 2.7f : 2.3f, Ui.P);
         }
 
-        // 读数（换字过渡：旧数上滑淡出、新数顶上来）
+        // 读数（里程表式逐位滚动：每位一个滚轮，数字变时按方向滚过去）
         float ny = cy + R * 0.615f;
+        PanelAnim.RollNum roll = big ? cpuRoll : gpuRoll;
         if (Float.isNaN(cur)) {
+            roll.reset();               // 断连回 N/A，恢复时直接落位不补播
             Ui.txtC(c, "N/A", cx, ny - (big ? 18 : 15), big ? 22 : 18, Ui.tickMin, Ui.SANS_B);
         } else {
-            String num = String.valueOf(Math.round(cur));
+            int v = Math.round(cur);
+            if (introRun) roll.snap(v);              // 自检冲顶是快扫，逐位滚跟不上
+            else if (roll.set(v)) animating = true;  // 滚轮没停就继续重绘
+            String num = String.valueOf(v);
             int numColor = cur >= 88 ? Ui.crit : Ui.ink;
             float nf = big ? 56 : 48;
-            PanelAnim.NumFx fx = big ? cpuNumFx : gpuNumFx;
-            fx.set(num, now);
-            float np = fx.p(now);
-            if (np < 1f && fx.prev.length() > 0) {
-                animating = true;
-                float dy = (1f - np) * 8f;
-                int pa = (int) (0.55f * (1f - np) * 255);
-                Ui.txtC(c, fx.prev, cx, ny - (big ? 22 : 18) - dy, nf,
-                        (pa << 24) | (numColor & 0xFFFFFF), Ui.SANS_B);
-                int na = (int) (255 * Math.min(1f, np * 2.2f));
-                Ui.txtC(c, num, cx, ny - (big ? 22 : 18) + dy * 0.4f, nf,
-                        (na << 24) | (numColor & 0xFFFFFF), Ui.SANS_B);
-            } else {
-                Ui.txtC(c, num, cx, ny - (big ? 22 : 18), nf, numColor, Ui.SANS_B);
-            }
-            float nw = Ui.width(num, big ? 56 : 48, Ui.SANS_B, 0);
+            drawRollNum(c, roll, num, cx, ny - (big ? 22 : 18), nf, numColor);
+            float nw = Ui.width(num, nf, Ui.SANS_B, 0);
             Ui.txtLS(c, unit, cx + nw / 2 + 2, ny - (big ? 14 : 11) - 5, big ? 15 : 12.5f,
                     Ui.unitC, Ui.SANS_B, 0);
+        }
+    }
+
+    /** 读数逐位滚动：每位一个滚轮格，当前字/下一字上下各半格，裁进格内滚动。 */
+    private void drawRollNum(Canvas c, PanelAnim.RollNum roll, String num,
+                             float cx, float cy, float nf, int color) {
+        float rowH = nf * 0.82f;
+        float nw = Ui.width(num, nf, Ui.SANS_B, 0);
+        float x = cx - nw / 2f;
+        int len = num.length();
+        for (int i = 0; i < len; i++) {
+            int col = len - 1 - i;                     // 0 = 个位
+            int d = num.charAt(i) - '0';
+            float w = Ui.width(DIGITS[d], nf, Ui.SANS_B, 0);
+            float wp = roll.wheel(col);
+            int k = (int) Math.floor(wp);
+            float frac = wp - k;
+            if (frac < 0.003f) {
+                // 落定：直接画滚轮当前字（与目标一致），不裁剪最清晰
+                Ui.txtLS(c, DIGITS[((k % 10) + 10) % 10], x, cy, nf, color, Ui.SANS_B, 0);
+            } else {
+                int sv = c.save();
+                c.clipRect(x - 1, cy - rowH / 2f, x + w + 1, cy + rowH / 2f);
+                Ui.txtLS(c, DIGITS[((k % 10) + 10) % 10], x, cy - frac * rowH, nf, color, Ui.SANS_B, 0);
+                Ui.txtLS(c, DIGITS[(((k + 1) % 10) + 10) % 10], x, cy + (1 - frac) * rowH, nf, color, Ui.SANS_B, 0);
+                c.restoreToCount(sv);
+            }
+            x += w;
         }
     }
 

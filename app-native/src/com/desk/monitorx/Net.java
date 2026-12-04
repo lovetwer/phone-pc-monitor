@@ -305,6 +305,52 @@ public final class Net {
         }
     }
 
+    /** 一帧 JPEG。返回 false 中止读流。 */
+    public interface JpegSink {
+        boolean onFrame(byte[] jpeg);
+    }
+
+    /**
+     * MJPEG 串流（/api/winstream）：一条长连接持续收帧，按 JPEG 标记（FFD8..FFD9）
+     * 切帧回调。比轮询少了每帧一次 HTTP 往返，窗口镜像的实时串流走这里。
+     * 流断/出错抛 IOException，正常结束（sink 让停）返回。
+     */
+    public static void httpJpegStream(String path, int idleTimeoutMs, JpegSink sink) throws IOException {
+        HttpURLConnection c = open(path, "GET", idleTimeoutMs);
+        try {
+            int code = c.getResponseCode();
+            if (code != 200) { fail(code, c); return; }
+            lastHttpErr = null;
+            InputStream in = new BufferedInputStream(c.getInputStream(), 65536);
+            ByteArrayOutputStream frame = new ByteArrayOutputStream(65536);
+            byte[] buf = new byte[16384];
+            boolean inFrame = false;
+            int prev = 0;
+            int r;
+            while ((r = in.read(buf)) > 0) {
+                for (int i = 0; i < r; i++) {
+                    int b = buf[i] & 0xFF;
+                    if (inFrame) {
+                        frame.write(b);
+                        if (prev == 0xFF && b == 0xD9) {          // EOI：一帧完
+                            inFrame = false;
+                            if (!sink.onFrame(frame.toByteArray())) return;
+                            frame.reset();
+                        }
+                    } else if (prev == 0xFF && b == 0xD8) {       // SOI：新帧起
+                        frame.reset();
+                        frame.write(0xFF);
+                        frame.write(0xD8);
+                        inFrame = true;
+                    }
+                    prev = b;
+                }
+            }
+        } finally {
+            c.disconnect();
+        }
+    }
+
     /** 记一条人能看懂的失败原因（截断，别把整页 HTML 塞进状态栏）。 */
     private static void fail(int code, HttpURLConnection c) {
         String s;

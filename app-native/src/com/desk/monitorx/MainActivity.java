@@ -453,7 +453,7 @@ public class MainActivity extends Activity implements Net.Sink {
         return true;
     }
 
-    /** 窗口镜像拉图：列表态拉窗口单（1s），镜像态拉画面（~3fps）。 */
+    /** 窗口镜像：列表态轮询窗口单（~1s），镜像态走 MJPEG 实时串流（~15fps，一条长连接）。 */
     private void startMirrorFetch() {
         if (fetchMirror) return;
         fetchMirror = true;
@@ -461,10 +461,19 @@ public class MainActivity extends Activity implements Net.Sink {
             while (Mirror.busy()) {
                 try {
                     if (Mirror.viewMode()) {
-                        byte[] b = Net.httpBytes("/api/winshot?h=" + Mirror.viewH() + "&w=960", 3000);
-                        Mirror.setFrame(b);           // null = 连续失败会自动退回窗口列表
-                        forceDraw();
-                        Thread.sleep(150);
+                        final long h = Mirror.viewH();
+                        Net.httpJpegStream("/api/winstream?h=" + h + "&w=960", 8000, b -> {
+                            // 切了窗口/退回列表就叫停，让外层循环换路
+                            if (!Mirror.busy() || !Mirror.viewMode() || Mirror.viewH() != h) return false;
+                            Mirror.setFrame(b);
+                            forceDraw();
+                            return true;
+                        });
+                        // 流断了（窗口关了/网络抖）：计一次失败，连续 3 次自动退回窗口列表
+                        if (Mirror.busy() && Mirror.viewMode() && Mirror.viewH() == h) {
+                            Mirror.setFrame(null);
+                            Thread.sleep(300);
+                        }
                     } else {
                         String j = Net.httpGet("/api/windows", 3000);
                         if (j != null) {
@@ -475,7 +484,7 @@ public class MainActivity extends Activity implements Net.Sink {
                     }
                 } catch (Exception ignored) {
                     // 一次网络异常不能把整个拉图线程搞死，歇会儿继续
-                    try { Thread.sleep(500); } catch (Exception e2) { break; }
+                    try { Mirror.setFrame(null); Thread.sleep(500); } catch (Exception e2) { break; }
                 }
             }
             fetchMirror = false;

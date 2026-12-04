@@ -32,7 +32,6 @@ public static class WinShot
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd, StringBuilder s, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextLength(IntPtr hWnd);
-    [DllImport("user32.dll")] static extern int GetSystemMetrics(int idx);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
@@ -83,35 +82,31 @@ public static class WinShot
     static byte[]? cache;
     static long cacheH, cacheAt;
 
-    /// <summary>抓窗口画面，等比缩到宽 ≤ targetW 的 JPEG。窗口没了返回 null。</summary>
-    public static byte[]? Shot(long hwnd, int targetW)
+    /// <summary>抓窗口画面，等比缩到宽 ≤ targetW 的 JPEG。窗口没了返回 null。
+    /// useCache=false 给串流用：每帧都要新图，不能吃 120ms 内的缓存。</summary>
+    public static byte[]? Shot(long hwnd, int targetW, bool useCache = true)
     {
-        lock (Gate)
+        if (useCache)
         {
-            if (cache is not null && cacheH == hwnd && Environment.TickCount64 - cacheAt < 120)
-                return cache;
+            lock (Gate)
+            {
+                if (cache is not null && cacheH == hwnd && Environment.TickCount64 - cacheAt < 120)
+                    return cache;
+            }
         }
 
         var h = (IntPtr)hwnd;
-        // hwnd == 0 ＝ 整屏（真·副屏串流）：抓主屏全屏画面
+        if (!IsWindow(h) || IsIconic(h)) return null;
+        // 取矩形优先 DWM 的真实可见边界：GetWindowRect 在最大化窗口上返回的是伸出
+        // 屏幕的矩形（四周各多出一圈边框），回退 CopyFromScreen 时左上角就缺一块。
         RECT r = default;
-        if (hwnd == 0)
+        bool have = false;
+        if (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT fr, Marshal.SizeOf<RECT>()) == 0)
         {
-            r = new RECT { L = 0, T = 0, R = GetSystemMetrics(0), B = GetSystemMetrics(1) };
+            r = fr;
+            have = r.R > r.L && r.B > r.T;
         }
-        else
-        {
-            if (!IsWindow(h) || IsIconic(h)) return null;
-            // 取矩形优先 DWM 的真实可见边界：GetWindowRect 在最大化窗口上返回的是伸出
-            // 屏幕的矩形（四周各多出一圈边框），回退 CopyFromScreen 时左上角就缺一块。
-            bool have = false;
-            if (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT fr, Marshal.SizeOf<RECT>()) == 0)
-            {
-                r = fr;
-                have = r.R > r.L && r.B > r.T;
-            }
-            if (!have && !GetWindowRect(h, out r)) return null;
-        }
+        if (!have && !GetWindowRect(h, out r)) return null;
         int w = r.R - r.L, hh = r.B - r.T;
         if (w <= 0 || hh <= 0 || w > 8192 || hh > 8192) return null;
 
@@ -148,11 +143,14 @@ public static class WinShot
             return null;
         }
 
-        lock (Gate)
+        if (useCache)
         {
-            cache = jpg;
-            cacheH = hwnd;
-            cacheAt = Environment.TickCount64;
+            lock (Gate)
+            {
+                cache = jpg;
+                cacheH = hwnd;
+                cacheAt = Environment.TickCount64;
+            }
         }
         return jpg;
     }

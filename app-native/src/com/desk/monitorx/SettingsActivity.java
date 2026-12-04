@@ -118,7 +118,8 @@ public class SettingsActivity extends Activity {
             ID_PTK = 5, ID_HOLD = 6, ID_DEV = 7, ID_SERVER = 8, ID_PAIRST = 9, ID_REPAIR = 10,
             ID_RULES = 11, ID_NOTE = 12, ID_MA = 13, ID_KAR = 14, ID_LEAD = 15, ID_LSRC = 16,
             ID_STAY = 17, ID_VOL = 18, ID_MIC = 19, ID_GAIN = 20, ID_MICST = 21,
-            ID_SESS = 22, ID_SELF = 23, ID_KEEP = 24, ID_TOOLS = 25;
+            ID_SESS = 22, ID_SELF = 23, ID_KEEP = 24, ID_TOOLS = 25,
+            ID_WCITY = 26;
     // 电源动作（HttpRouter.cs:272 的四个 action 名）
     private static final int PW_LOCK = 1, PW_SLEEP = 2, PW_RESTART = 3, PW_SHUTDOWN = 4;
     // 音量（HttpRouter.cs:202 白名单里的三个）
@@ -315,6 +316,7 @@ public class SettingsActivity extends Activity {
 
         add(SEC, 0, 0, "设备");
         add(FIELD, 0, ID_DEV, "设备名");
+        add(FIELD, 0, ID_WCITY, "天气城市");
         add(INFO, 0, ID_SERVER, "服务器");
         add(INFO, 0, ID_PAIRST, "配对状态");
         seg(0, ID_REPAIR, "", new String[]{"重新配对（清除 token）"}, new int[]{TL_REPAIR}, true);
@@ -367,6 +369,7 @@ public class SettingsActivity extends Activity {
         str(ID_SERVER, g.host + ":" + g.httpPort + "  ws " + g.wsPort);
         str(ID_PAIRST, g.paired() ? "已配对 " + SettingsText.shortTok(g.token) : "未配对");
         str(ID_DEV, SettingsText.empty(g.deviceName) ? "未命名" : g.deviceName);
+        str(ID_WCITY, SettingsText.empty(g.weatherCity) ? "自动（IP 定位）" : g.weatherCity);
         str(ID_PTK, SettingsText.empty(g.powerToken) ? "" : SettingsText.dots(g.powerToken.trim().length()));
         str(ID_LSRC, SettingsText.empty(lyricSrc) ? "—" : lyricSrc);
         str(ID_MICST, micKnown ? micText() : "读取中…");
@@ -1300,6 +1303,8 @@ public class SettingsActivity extends Activity {
             JSONObject o = new JSONObject(body);
             double h = o.optDouble("standby_hold", Double.NaN);
             if (!Double.isNaN(h)) Cfg.get().holdSet(h);
+            String wc = o.optString("weather_city", null);
+            if (wc != null) Cfg.get().weatherCity = wc;
         } catch (Exception ignored) { }
     }
 
@@ -1511,7 +1516,8 @@ public class SettingsActivity extends Activity {
         editor.setTextColor(Ui.ink);
         editor.setHintTextColor(Ui.mut);
         editor.setTextSize(TypedValue.COMPLEX_UNIT_PX, 12 * sc);
-        String cur = it.id == ID_PTK ? Cfg.get().powerToken : Cfg.get().deviceName;
+        String cur = it.id == ID_PTK ? Cfg.get().powerToken
+                : it.id == ID_DEV ? Cfg.get().deviceName : Cfg.get().weatherCity;
         editor.setText(cur == null ? "" : cur);
         editor.setSelection(editor.getText().length());
         placeEditor(it);
@@ -1568,10 +1574,13 @@ public class SettingsActivity extends Activity {
         String s = raw == null ? "" : raw.trim();
         Cfg g = Cfg.get();
         boolean dev = editing != null && editing.id == ID_DEV;
-        String old = dev ? g.deviceName : g.powerToken;
+        boolean wx = editing != null && editing.id == ID_WCITY;
+        String old = dev ? g.deviceName : wx ? g.weatherCity : g.powerToken;
         if (old == null) old = "";
         if (dev) {
             g.deviceName = s;                    // 下次 /api/pair 带上去（服务端没有改名接口）
+        } else if (wx) {
+            g.weatherCity = s;                   // 收键盘时统一推给服务端（hideEditor → pushCity）
         } else {
             g.powerToken = s;                    // 修 bug：旧版 ptok 只读不写，重开页面就得重输
         }
@@ -1580,21 +1589,47 @@ public class SettingsActivity extends Activity {
             // 基线 #set-ptok 的 change 事件（dashboard.html:2616-2619）会落一句 pwNote
             note = dev
                     ? (s.isEmpty() ? "设备名清空了，下次配对会用机型名" : "设备名已存本机，下次配对带上去")
+                    : wx
+                    ? (s.isEmpty() ? "已清空，天气改回 IP 自动定位" : "收起键盘后生效")
                     : (s.isEmpty() ? "口令已清除，电源键会被服务端挡下"
                     : "口令已存本机（不回传 PC），PC 端 settings.json 里要有一致的 power_token");
             bind();
             layout();
         }
         str(editing == null ? ID_PTK : editing.id,
-                editing != null && editing.id == ID_DEV
-                        ? (s.isEmpty() ? "未命名" : s)
+                editing != null && (editing.id == ID_DEV || editing.id == ID_WCITY)
+                        ? (s.isEmpty() ? (editing.id == ID_DEV ? "未命名" : "自动（IP 定位）") : s)
                         : (s.isEmpty() ? "" : SettingsText.dots(s.length())));
         invalidate();
     }
 
+    /** 天气城市推给服务端（/api/settings），服务端热生效、下轮刷新用新城市。 */
+    private void pushCity() {
+        final String city = Cfg.get().weatherCity == null ? "" : Cfg.get().weatherCity.trim();
+        post2("/api/settings", "{\"weather_city\":\"" + esc(city) + "\"}", new CB() {
+            @Override
+            public void on(String code, String body) {
+                if (code != null && code.startsWith("200")) {
+                    parseSettings(body);
+                    note = city.isEmpty()
+                            ? "天气已改回 IP 自动定位"
+                            : "天气城市已设为 " + city + "（几分钟内刷新）";
+                } else {
+                    note = "天气城市没写进服务端，只存了本机";
+                }
+                bind();
+                layout();
+                invalidate();
+            }
+        });
+    }
+
     private void hideEditor() {
         if (editor == null) return;
-        if (editing != null) commitEdit(editor.getText() == null ? "" : editor.getText().toString());
+        if (editing != null) {
+            commitEdit(editor.getText() == null ? "" : editor.getText().toString());
+            if (editing.id == ID_WCITY) pushCity();
+        }
         editor.setVisibility(View.GONE);
         try {
             InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);

@@ -33,6 +33,7 @@ public final class Cfg {
     public double micGain = 0.45;     // 人声增益（0.10..0.90）；服务端还有 AGC，远近都拉得响
     public String powerToken = "";    // 电源口令，只存本机
     public double standbyHold = 15;   // 服务端 hold 秒数的本机镜像（3..60）
+    public String weatherCity = "";   // 天气城市（服务端 weather_city 的本机镜像，空 = IP 定位）
 
     public float fdX = 888, fdY = 46; // 悬浮唱片落点（960×540 逻辑坐标）
     public float fgX = 864, fgY = 46; // 悬浮手柄落点
@@ -68,6 +69,7 @@ public final class Cfg {
         micGain = clampD(sp.getFloat("micGain", 0.45f), 0.10, 0.90);
         powerToken = TokenStore.decrypt(sp.getString("powerToken", ""));
         standbyHold = clampD(sp.getFloat("standbyHold", 15f), 3, 60);
+        weatherCity = sp.getString("weatherCity", "");
         fdX = sp.getFloat("fdX", 888f);
         fdY = sp.getFloat("fdY", 46f);
         fgX = sp.getFloat("fgX", 864f);
@@ -98,6 +100,7 @@ public final class Cfg {
                 .putFloat("micGain", (float) micGain)
                 .putString("powerToken", TokenStore.encrypt(powerToken))
                 .putFloat("standbyHold", (float) standbyHold)
+                .putString("weatherCity", weatherCity)
                 .putFloat("fdX", fdX)
                 .putFloat("fdY", fdY)
                 .putFloat("fgX", fgX)

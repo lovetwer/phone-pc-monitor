@@ -139,7 +139,7 @@ public static class HttpRouter
             try { h = long.Parse(ctx.Request.Query["h"].ToString()); } catch { }
             int w = 960;
             try { w = Math.Clamp(int.Parse(ctx.Request.Query["w"].ToString()), 240, 1600); } catch { }
-            var jpg = WinShot.Shot(h, w);   // h==0 = 整屏串流（WinShot 内部分支处理）
+            var jpg = WinShot.Shot(h, w);
             if (jpg is null)
             {
                 ctx.Response.StatusCode = 404;
@@ -149,6 +149,45 @@ public static class HttpRouter
             ctx.Response.ContentType = "image/jpeg";
             ctx.Response.Headers.CacheControl = "no-store";
             await ctx.Response.Body.WriteAsync(jpg);
+        });
+
+        // 窗口画面实时串流：MJPEG（multipart/x-mixed-replace）一条长连接持续推帧，
+        // 手机 Mirror 页收一帧上一屏。窗口没了直接收流，手机端 failN 自动退回列表。
+        Get(app, "/api/winstream", async (HttpContext ctx) =>
+        {
+            long h = 0;
+            try { h = long.Parse(ctx.Request.Query["h"].ToString()); } catch { }
+            int w = 960;
+            try { w = Math.Clamp(int.Parse(ctx.Request.Query["w"].ToString()), 240, 1600); } catch { }
+
+            var jpg = WinShot.Shot(h, w, useCache: false);
+            if (jpg is null)
+            {
+                ctx.Response.StatusCode = 404;
+                await ctx.Response.WriteAsync("no shot");
+                return;
+            }
+            ctx.Response.ContentType = "multipart/x-mixed-replace; boundary=frame";
+            ctx.Response.Headers.CacheControl = "no-store";
+            try
+            {
+                while (jpg is not null && !ctx.RequestAborted.IsCancellationRequested)
+                {
+                    await ctx.Response.WriteAsync(
+                        "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + jpg.Length + "\r\n\r\n");
+                    await ctx.Response.Body.WriteAsync(jpg);
+                    await ctx.Response.WriteAsync("\r\n");
+                    await ctx.Response.Body.FlushAsync();
+
+                    // 目标 ~15fps：先抓下一帧（耗时计入预算），剩余时间才睡；抓图慢就自然降帧
+                    var t1 = Environment.TickCount64;
+                    jpg = WinShot.Shot(h, w, useCache: false);
+                    int wait = 66 - (int)(Environment.TickCount64 - t1);
+                    if (wait > 0) await Task.Delay(wait, ctx.RequestAborted);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception e) { Core.Log.Info("winstream 结束: " + e.Message); }
         });
 
         Get(app, "/api/lyrics", async (HttpContext ctx) =>
@@ -380,6 +419,9 @@ public static class HttpRouter
             {
                 if (body["standby_hold"] is JsonValue hv && hv.TryGetValue<double>(out var h))
                     AppSettings.SetHold(h);
+
+                if (body["weather_city"] is JsonValue wcv && wcv.TryGetValue<string>(out var wc))
+                    AppSettings.SetWeatherCity(wc);
 
                 // 只有本机（PC 上直接编辑/调用）能改口令，手机改不了
                 if (body["power_token"] is JsonValue tv && tv.TryGetValue<string>(out var t) && IsLoopback(ctx))

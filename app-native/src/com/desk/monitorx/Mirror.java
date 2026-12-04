@@ -136,14 +136,6 @@ public final class Mirror {
             }
             return;
         }
-        if (x >= 725 && x <= 855 && y >= 24 && y <= 64) {
-            // 整屏串流 = 整屏镜像（h=0），复用镜像的 JPEG 拉图管线
-            viewH = 0;
-            viewTitle = "整屏（电脑桌面）";
-            failN = 0;
-            mode = 1;
-            return;
-        }
         if ((x - 912) * (x - 912) + (y - 44) * (y - 44) <= 30 * 30) {
             close();
             return;
@@ -191,17 +183,9 @@ public final class Mirror {
         c.restoreToCount(save);
     }
 
-    /** 顶栏右侧的「整屏串流」按钮（725..855, 24..64），列表态与镜像态共用。 */
-    private static void drawStreamBtn(Canvas c) {
-        Ui.rr(c, 725, 24, 855, 64, 10, Ui.dark ? 0x26FFFFFF : 0x14000000);
-        Ui.rrs(c, 725, 24, 855, 64, 10, Ui.cardBorder, 1.2f);
-        Ui.txtC(c, "整屏串流", 790, 44, 15, Ui.ink, Ui.SANS);
-    }
-
     /** 窗口列表态。 */
     private static void drawList(Canvas c) {
         Ui.txtL(c, "窗口镜像", 36, 46, 24, Ui.ink, Ui.SANS_B);
-        drawStreamBtn(c);
         Ui.txtC(c, "×", 912, 44, 26, Ui.dkNameC, Ui.SANS);
 
         Ui.txtL(c, "电脑窗口", 36, 88, 14, Ui.dkNameC, Ui.SANS);
@@ -234,7 +218,6 @@ public final class Mirror {
     /** 全屏镜像态。 */
     private static void drawView(Canvas c) {
         Ui.txtL(c, ellipsize(viewTitle, 700), 36, 46, 20, Ui.ink, Ui.SANS_B);
-        drawStreamBtn(c);
         Ui.txtC(c, "×", 912, 44, 26, Ui.dkNameC, Ui.SANS);
 
         Bitmap bm = frame;
@@ -268,11 +251,10 @@ public final class Mirror {
         try {
             JSONArray a = new JSONObject(j).optJSONArray("wins");
             int n = a == null ? 0 : a.length();
-            Win[] nw = new Win[n + 1];
-            nw[0] = new Win(0, "整屏（电脑桌面）");       // h=0 = 服务端整屏串流
+            Win[] nw = new Win[n];
             for (int i = 0; i < n; i++) {
                 JSONObject o = a.getJSONObject(i);
-                nw[i + 1] = new Win(o.optLong("h", 0), o.optString("t", "?"));
+                nw[i] = new Win(o.optLong("h", 0), o.optString("t", "?"));
             }
             wins = nw;
         } catch (Exception ignored) { }
