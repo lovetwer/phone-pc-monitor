@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <!-- 只链入可独立测试的纯逻辑文件，不引用主工程（主工程是 net8.0-windows + WinForms，Linux 上跑不了） -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\Core\RateLimiter.cs" Link="RateLimiter.cs" />
+    <Compile Include="..\..\Core\UpdateChecker.cs" Link="UpdateChecker.cs" />
+    <Compile Include="..\..\Core\Paths.cs" Link="Paths.cs" />
+    <Compile Include="RateLimiterTests.cs" />
+    <Compile Include="UpdateCheckerTests.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+</Project>

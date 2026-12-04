@@ -163,7 +163,7 @@ public final class Procs {
         killPid = -1;
         new Thread(() -> {
             try {
-                Net.httpPost("/api/proc/kill", "{\"pid\":" + pid + ",\"confirm\":true}", 4000);
+                Net.httpPost("/api/proc/kill", PowerActions.killBody(pid), 4000);
             } catch (Exception ignored) { }
         }, "kill").start();
     }

@@ -35,3 +35,46 @@
 - csproj 新增包 System.Security.Cryptography.ProtectedData 8.0.0（DPAPI）。
 
 验证状态：待工具链装好后补记（见文末「验证」）。
+
+## 第二阶段 · 可维护性
+
+- 服务端 Program.cs（406 行）拆分部类，只搬代码不改行为：
+  Program.cs 只剩 Main（204 行）；局域网发现 → Program.Discovery.cs；
+  巡检 → Program.Watchdog.cs；歌词自检 → Program.Probe.cs。
+- 手机端拆大文件（机械搬移 + 改引用，javac 全量编译验证通过）：
+  - Music.java 1267→1190 行：补间类 Tw 与 fmtT/withAlpha/mix → MusicTw.java。
+  - Panel.java 1328→1275 行：缓动函数与 NumFx → PanelAnim.java。
+  - SettingsActivity.java 1630→1605 行：行模型 Item → SettingsItem.java；
+    文本工具 empty/shortTok/dots/textOf → SettingsText.java（textOf 多传一个 noteId 参数）。
+  - MainActivity 三处散落的 new Thread 收拢到统一入口 Bg.java（命名+daemon，不改循环逻辑）。
+  - 电源/杀进程请求体抽到纯逻辑类 PowerActions.java（SettingsActivity/Procs 改为调用它）；
+    顺带修正：旧 esc() 是直接删掉引号/反斜杠，PowerActions 改为标准 JSON 转义。
+- 最小测试：
+  - server-cs/tests/MonitorX.UnitTests（xUnit）：限流令牌桶、失败锁定、
+    UpdateChecker 的 SHA-256 已知向量/哈希不符拒绝/RSA 验签往返。只链纯逻辑文件，
+    不引用 Windows 主工程。⚠️ 本机未跑：dotnet 还原需联网拉 NuGet 包，授权确认超时未获批准。
+  - app-native/tests/PowerActionsTest.java（纯 JVM）：已实跑通过（all passed）。
+  - 既有 server-cs/tests/security-checks.sh（对真实实例的安全回归）保留，说明汇总在
+    server-cs/tests/README-tests.md。
+- GitHub Actions（.github/workflows/build.yml）：windows-latest 上 dotnet build 服务端
+  + dotnet test；Android 用仓库 build.sh（新增 MONITORX_JDK_HOME 环境变量覆盖 JDK 路径）。
+  ⚠️ GitHub 侧未实际执行验证（未 push），runner 上 build-tools 版本差异等需首跑后校准。
+
+## 第三阶段 · 仓库收尾
+
+- 根目录新增 README.md（介绍/架构/构建/安全说明）与 LICENSE（MIT）。
+- 历史清理：game_sessions 在原有「最近 30 局」上限外，再按保留天数清理——
+  settings.json 的 history_retention_days（默认 90 天），Load 与每局结束时各剪一次。
+- 传感器降级：HardwareSensors 短暂读空（1~2 次）不再直接清空——回填上次好值并在
+  整包里置 sensors_stale=true；连续 3 次无数据才清空重建（原行为）；采样抛错同样先降级。
+  手机端 Data.java 已解析 sensors_stale（字段 sensorsStale），UI 是否展示由后续决定。
+
+## 验证汇总（2026-12-04，本机 Linux）
+
+- ✅ Android：javac（JDK 17 + android-33 android.jar）全量编译通过（含全部拆分与安全改动）；
+  桩 R.java 仅用于本地编译（正式构建由 aapt2 生成真 R）。PowerActionsTest 实跑通过。
+- ⚠️ 服务端 C#：未完成编译验证。dotnet SDK 8.0.428 已装好，但 dotnet build 的
+  NuGet 还原需要联网授权，本次授权确认超时、未获批准，按规则未重试。
+  C# 改动均为小范围机械修改并逐处人工复核，但「未编译」就是未编译，不冒充已验证。
+- ⚠️ 未做真机/Windows 实测：DPAPI 加解密、服务端实际启动、配对全流程、CI 首跑，
+  都需要用户在 Windows 电脑/手机上配合（见交付报告「需要用户操作」清单）。

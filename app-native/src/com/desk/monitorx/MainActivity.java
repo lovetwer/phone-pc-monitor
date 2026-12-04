@@ -451,7 +451,7 @@ public class MainActivity extends Activity implements Net.Sink {
     private void startMirrorFetch() {
         if (fetchMirror) return;
         fetchMirror = true;
-        new Thread(() -> {
+        Bg.run("mirror", () -> {
             while (Mirror.busy()) {
                 try {
                     if (Mirror.viewMode()) {
@@ -474,7 +474,7 @@ public class MainActivity extends Activity implements Net.Sink {
                 }
             }
             fetchMirror = false;
-        }, "mirror").start();
+        });
     }
 
     /** 任务管理器页开着才轮询 /api/procs，一秒一刷；关了线程自己退。 */
@@ -484,7 +484,7 @@ public class MainActivity extends Activity implements Net.Sink {
     private void startProcFetch() {
         if (fetchProcs) return;
         fetchProcs = true;
-        new Thread(() -> {
+        Bg.run("procs", () -> {
             while (Procs.want) {
                 try {
                     String j = Net.httpGet("/api/procs", 3000);
@@ -496,7 +496,7 @@ public class MainActivity extends Activity implements Net.Sink {
                 try { Thread.sleep(1000); } catch (InterruptedException ie) { break; }
             }
             fetchProcs = false;
-        }, "procs").start();
+        });
     }
 
     private void tap(float x, float y) {
@@ -579,7 +579,7 @@ public class MainActivity extends Activity implements Net.Sink {
      */
     private void musicAction(final int a) {
         forceDraw();                                     // 按压弹跳先走起来，不等回包
-        new Thread(() -> {
+        Bg.run("cmd", () -> {
             try {
                 switch (a) {
                     case Music.A_PREV: Net.httpPost("/api/music/control", "{\"action\":\"prev\"}", 4000); break;
@@ -593,7 +593,7 @@ public class MainActivity extends Activity implements Net.Sink {
                         break;
                 }
             } catch (Exception ignored) { }
-        }, "cmd").start();
+        });
     }
 
     private void openSettings() {
