@@ -98,6 +98,30 @@ public static class HttpRouter
             await WriteJson(ctx, MonitorX.Collect.ProcLoop.Snapshot());
         });
 
+        // 窗口镜像：列窗口 + 抓窗口画面转 JPEG（手机 Mirror 页轮询拉图）
+        Get(app, "/api/windows", async (HttpContext ctx) =>
+        {
+            await WriteJson(ctx, WinShot.ListJson());
+        });
+
+        Get(app, "/api/winshot", async (HttpContext ctx) =>
+        {
+            long h = 0;
+            try { h = long.Parse(ctx.Request.Query["h"].ToString()); } catch { }
+            int w = 960;
+            try { w = Math.Clamp(int.Parse(ctx.Request.Query["w"].ToString()), 240, 1600); } catch { }
+            var jpg = h == 0 ? null : WinShot.Shot(h, w);
+            if (jpg is null)
+            {
+                ctx.Response.StatusCode = 404;
+                await ctx.Response.WriteAsync("no shot");
+                return;
+            }
+            ctx.Response.ContentType = "image/jpeg";
+            ctx.Response.Headers.CacheControl = "no-store";
+            await ctx.Response.Body.WriteAsync(jpg);
+        });
+
         Get(app, "/api/lyrics", async (HttpContext ctx) =>
         {
             // 客户端可以带自己屏幕上那首歌的 title/artist：以请求的 key 判定，
