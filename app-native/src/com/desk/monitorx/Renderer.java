@@ -163,6 +163,11 @@ public final class Renderer {
             Procs.draw(c, now);
             anim = true;
         }
+        // 窗口镜像页：监控页左滑进入，同层覆盖
+        if (Mirror.busy()) {
+            Mirror.draw(c, now);
+            anim = true;
+        }
         c.restoreToCount(save);
         return anim;
     }
