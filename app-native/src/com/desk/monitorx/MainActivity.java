@@ -254,6 +254,7 @@ public class MainActivity extends Activity implements Net.Sink {
                     && !r.disc.shown() && !r.pad.shown()
                     && !r.alertOn
                     && !Procs.busy()
+                    && !Mirror.busy()
                     && !r.panel.animBusy();
             if (panelIdle) {
                 afterFrame(false, now);
@@ -335,6 +336,12 @@ public class MainActivity extends Activity implements Net.Sink {
             forceDraw();
             return true;
         }
+        // 窗口镜像页同理
+        if (Mirror.busy()) {
+            Mirror.touch(e.getActionMasked(), x, y);
+            forceDraw();
+            return true;
+        }
 
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
@@ -367,6 +374,7 @@ public class MainActivity extends Activity implements Net.Sink {
                 if (longFired) return true;
                 if (swipeProcs(x, y)) return true;
                 if (swipeOut(x, y)) return true;
+                if (swipeMirror(x, y)) return true;
                 if (SystemClock.uptimeMillis() - downAt > 690) return true;
                 tap(lx, ly);
                 return true;
@@ -424,8 +432,54 @@ public class MainActivity extends Activity implements Net.Sink {
         return false;
     }
 
+    /**
+     * 监控页左滑 → 窗口镜像（把电脑某个窗口钉到副屏）。
+     * 只在面板页认：音乐/游戏页的左滑是退场手势（swipeOut），别抢。
+     */
+    private boolean swipeMirror(float x, float y) {
+        if (r.screen != Renderer.PANEL) return false;
+        float dx = x - gsx, dy = y - gsy;
+        if (SystemClock.uptimeMillis() - gsAt > 1200) return false;
+        if (dx > -60 || Math.abs(dx) < Math.abs(dy) * 1.5f) return false;
+        Mirror.open();
+        startMirrorFetch();
+        forceDraw();
+        return true;
+    }
+
+    /** 窗口镜像拉图：列表态拉窗口单（1s），镜像态拉画面（~3fps）。 */
+    private void startMirrorFetch() {
+        if (fetchMirror) return;
+        fetchMirror = true;
+        new Thread(() -> {
+            while (Mirror.busy()) {
+                try {
+                    if (Mirror.viewMode()) {
+                        byte[] b = Net.httpBytes("/api/winshot?h=" + Mirror.viewH() + "&w=960", 3000);
+                        if (b != null) {
+                            Mirror.setFrame(b);
+                            forceDraw();
+                        }
+                        Thread.sleep(300);
+                    } else {
+                        String j = Net.httpGet("/api/windows", 3000);
+                        if (j != null) {
+                            Mirror.setWins(j);
+                            forceDraw();
+                        }
+                        Thread.sleep(800);
+                    }
+                } catch (Exception ignored) {
+                    break;
+                }
+            }
+            fetchMirror = false;
+        }, "mirror").start();
+    }
+
     /** 任务管理器页开着才轮询 /api/procs，一秒一刷；关了线程自己退。 */
     private volatile boolean fetchProcs = false;
+    private volatile boolean fetchMirror = false;
 
     private void startProcFetch() {
         if (fetchProcs) return;
