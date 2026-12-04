@@ -73,8 +73,10 @@
 
 - ✅ Android：javac（JDK 17 + android-33 android.jar）全量编译通过（含全部拆分与安全改动）；
   桩 R.java 仅用于本地编译（正式构建由 aapt2 生成真 R）。PowerActionsTest 实跑通过。
-- ⚠️ 服务端 C#：未完成编译验证。dotnet SDK 8.0.428 已装好，但 dotnet build 的
+- ⚠️ 服务端 C#：未完成完整编译验证。dotnet SDK 8.0.428 已装好，但 dotnet build 的
   NuGet 还原需要联网授权，本次授权确认超时、未获批准，按规则未重试。
-  C# 改动均为小范围机械修改并逐处人工复核，但「未编译」就是未编译，不冒充已验证。
+  已做的替代检查：用 SDK 自带 Roslyn csc 对全部改动过的 C# 文件做无引用语法编译，
+  结果零语法错误（CS1xxx 为 0；其余报错均为缺引用的预期项 CS0518/CS0246 等）。
+  语义/类型级正确性仍需在能 restore 的环境 `dotnet build` 一次才算数。
 - ⚠️ 未做真机/Windows 实测：DPAPI 加解密、服务端实际启动、配对全流程、CI 首跑，
   都需要用户在 Windows 电脑/手机上配合（见交付报告「需要用户操作」清单）。
