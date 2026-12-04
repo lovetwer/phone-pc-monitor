@@ -1134,7 +1134,7 @@ public class SettingsActivity extends Activity {
             return;
         }
         if (opt != PW_LOCK && !guard(ID_POWER, opt, null)) return;
-        post2("/api/power", "{\"action\":\"" + act + "\",\"token\":\"" + esc(tok) + "\"}",
+        post2("/api/power", "{\"action\":\"" + act + "\",\"token\":\"" + esc(tok) + "\",\"confirm\":true}",
                 new CB() {
                     @Override
                     public void on(String code, String body) {

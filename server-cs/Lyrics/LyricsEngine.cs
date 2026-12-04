@@ -340,7 +340,9 @@ public static class LyricsEngine
                 pragma.ExecuteNonQuery();
             }
             using var cmd = con.CreateCommand();
-            cmd.CommandText = "select text from lyric where type='lxlyric' order by rowid desc";
+            cmd.CommandText = "select text from lyric where type = $type order by rowid desc";
+            // 全仓唯一的 SQL：即便是字面量也走参数化，杜绝以后改成拼字符串的口子
+            cmd.Parameters.AddWithValue("$type", "lxlyric");
             using var rd = cmd.ExecuteReader();
             while (rd.Read())
             {
