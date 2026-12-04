@@ -16,6 +16,7 @@ using MonitorX.Diag;
 using MonitorX.Game;
 using MonitorX.Lyrics;
 using MonitorX.Media;
+using MonitorX.Stream;
 
 namespace MonitorX.Net;
 
@@ -27,7 +28,7 @@ public static class HttpRouter
 {
     public static void Map(
         WebApplication app, int httpPort, int wsPort, string lanIp, WsHub hub,
-        HardwareSensors sensors, string version, double bootAt)
+        HardwareSensors sensors, string version, double bootAt, StreamHub streamHub)
     {
         // ── 端口职责分离 + 鉴权 + WS 握手 ──
         // 注意：旧网页端连的是 ws://host:8124/（根路径），不是 /ws ——
@@ -71,8 +72,18 @@ public static class HttpRouter
                     ctx.Response.StatusCode = 401;
                     return;
                 }
+                // 副屏串流：/stream 分流到 StreamHub（同一中间件鉴权，不另开入口）；
+                // stream_enabled 关掉时在 Accept 前直接 403。
+                bool isStream = ctx.Request.Path.StartsWithSegments("/stream");
+                if (isStream && !AppSettings.StreamEnabled)
+                {
+                    Log.Warn("串流拒绝：stream_enabled 已关闭");
+                    ctx.Response.StatusCode = 403;
+                    return;
+                }
                 using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
-                await hub.HandleAsync(socket, ua);
+                if (isStream) await streamHub.HandleAsync(socket, ua);
+                else await hub.HandleAsync(socket, ua);
                 return;
             }
 
@@ -372,6 +383,9 @@ public static class HttpRouter
             {
                 if (body["standby_hold"] is JsonValue hv && hv.TryGetValue<double>(out var h))
                     AppSettings.SetHold(h);
+
+                if (body["stream_enabled"] is JsonValue sev && sev.TryGetValue<bool>(out var son))
+                    AppSettings.SetStreamEnabled(son);
 
                 // 只有本机（PC 上直接编辑/调用）能改口令，手机改不了
                 if (body["power_token"] is JsonValue tv && tv.TryGetValue<string>(out var t) && IsLoopback(ctx))

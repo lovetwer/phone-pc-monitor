@@ -22,6 +22,7 @@ using MonitorX.Game;
 using MonitorX.Lyrics;
 using MonitorX.Media;
 using MonitorX.Net;
+using MonitorX.Stream;
 
 namespace MonitorX;
 
@@ -93,6 +94,7 @@ internal static partial class Program
 
         var sensors = new HardwareSensors();
         var hub = new WsHub();
+        var streamHub = new StreamHub();
         var bootAt = State.Now();
         var version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "1.0.0";
 
@@ -140,7 +142,7 @@ internal static partial class Program
         });
         app.UseResponseCompression();
 
-        HttpRouter.Map(app, HttpPort, WsPort, lanIp, hub, sensors, version, bootAt);
+        HttpRouter.Map(app, HttpPort, WsPort, lanIp, hub, sensors, version, bootAt, streamHub);
 
         try
         {

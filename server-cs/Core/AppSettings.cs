@@ -18,6 +18,9 @@ public static class AppSettings
     public static double StandbyHold { get; private set; } = 15.0;
     public static string PowerToken { get; private set; } = "";
 
+    /// <summary>副屏串流开关（stream_enabled）：关掉后 /stream 握手直接 403。</summary>
+    public static bool StreamEnabled { get; private set; } = true;
+
     /// <summary>游戏历史保留天数（game_sessions.json 超期条目自动清理）。</summary>
     public static int HistoryRetentionDays { get; private set; } = 90;
 
@@ -46,6 +49,10 @@ public static class AppSettings
                 // 老明文在下一次 Save() 时自动迁移成密文。
                 if (tv.TryGetValue<string>(out var s)) PowerToken = SecretStore.Unprotect((s ?? "").Trim()).Trim();
             }
+            if (node.TryGetPropertyValue("stream_enabled", out var se) && se is JsonValue sev)
+            {
+                if (sev.TryGetValue<bool>(out var on)) StreamEnabled = on;
+            }
             if (node.TryGetPropertyValue("history_retention_days", out var rd) && rd is JsonValue rv)
             {
                 if (rv.TryGetValue<int>(out var d)) HistoryRetentionDays = Math.Clamp(d, 1, 3650);
@@ -67,6 +74,7 @@ public static class AppSettings
             var o = new JsonObject
             {
                 ["standby_hold"] = StandbyHold,
+                ["stream_enabled"] = StreamEnabled,
                 ["power_token"] = SecretStore.Protect(PowerToken),
                 ["history_retention_days"] = HistoryRetentionDays,
                 ["max_file_mb"] = MaxFileMb,
@@ -95,10 +103,12 @@ public static class AppSettings
     public static Dictionary<string, object?> Public() => new()
     {
         ["standby_hold"] = StandbyHold,
+        ["stream_on"] = StreamEnabled,
         ["power_on"] = !string.IsNullOrEmpty(PowerToken),
     };
 
     public static void SetHold(double v) => StandbyHold = Math.Clamp(v, HoldMin, HoldMax);
+    public static void SetStreamEnabled(bool v) => StreamEnabled = v;
     public static void SetHistoryRetentionDays(int v) => HistoryRetentionDays = Math.Clamp(v, 1, 3650);
     public static void SetMaxFileMb(double v) => MaxFileMb = Math.Clamp(v, 0.1, 1024);
     public static void SetPowerToken(string v) => PowerToken = (v ?? "").Trim();
