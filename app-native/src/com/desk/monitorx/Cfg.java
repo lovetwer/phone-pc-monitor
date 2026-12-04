@@ -55,7 +55,7 @@ public final class Cfg {
         host = sp.getString("host", "");
         httpPort = sp.getInt("httpPort", 8123);
         wsPort = sp.getInt("wsPort", 8124);
-        token = sp.getString("token", "");
+        token = TokenStore.decrypt(sp.getString("token", ""));
         deviceName = sp.getString("deviceName", "");
         themeForce = sp.getInt("themeForce", 0);
         oldMode = sp.getBoolean("oldMode", false);
@@ -66,7 +66,7 @@ public final class Cfg {
         stay = sp.getBoolean("stay", false);
         alarm = sp.getBoolean("alarm", true);
         micGain = clampD(sp.getFloat("micGain", 0.45f), 0.10, 0.90);
-        powerToken = sp.getString("powerToken", "");
+        powerToken = TokenStore.decrypt(sp.getString("powerToken", ""));
         standbyHold = clampD(sp.getFloat("standbyHold", 15f), 3, 60);
         fdX = sp.getFloat("fdX", 888f);
         fdY = sp.getFloat("fdY", 46f);
@@ -85,7 +85,7 @@ public final class Cfg {
                 .putString("host", host)
                 .putInt("httpPort", httpPort)
                 .putInt("wsPort", wsPort)
-                .putString("token", token)
+                .putString("token", TokenStore.encrypt(token))
                 .putString("deviceName", deviceName)
                 .putInt("themeForce", themeForce)
                 .putBoolean("oldMode", oldMode)
@@ -96,7 +96,7 @@ public final class Cfg {
                 .putBoolean("stay", stay)
                 .putBoolean("alarm", alarm)
                 .putFloat("micGain", (float) micGain)
-                .putString("powerToken", powerToken)
+                .putString("powerToken", TokenStore.encrypt(powerToken))
                 .putFloat("standbyHold", (float) standbyHold)
                 .putFloat("fdX", fdX)
                 .putFloat("fdY", fdY)
