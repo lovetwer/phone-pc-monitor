@@ -56,6 +56,7 @@ public static class GameSessions
                     });
                     if (List.Count >= 30) break;
                 }
+                PruneLocked();
             }
         }
         catch (Exception e) { Log.Warn("game_sessions.json 读取失败: " + e.Message); }
@@ -130,6 +131,7 @@ public static class GameSessions
         {
             List.Insert(0, ent);
             if (List.Count > 30) List.RemoveRange(30, List.Count - 30);
+            PruneLocked();
         }
 
         try
@@ -143,6 +145,16 @@ public static class GameSessions
         catch (Exception e) { Log.Warn("game_sessions.json 写入失败: " + e.Message); }
 
         Log.Info($"本局结束: {s.Name} {dur}s 均 {avg} 1%low {low}");
+    }
+
+    /// <summary>
+    /// 历史保留策略：start 早于 (现在 - settings.json 的 history_retention_days 天) 的条目删掉。
+    /// 默认 90 天；条数上限 30 局是原有口径，两者同时生效。调用方须持 Gate。
+    /// </summary>
+    static void PruneLocked()
+    {
+        var cutoff = (long)State.Now() - (long)AppSettings.HistoryRetentionDays * 86400L;
+        List.RemoveAll(e => e.TryGetValue("start", out var st) && st is long s0 && s0 > 0 && s0 < cutoff);
     }
 
     public static string Json()

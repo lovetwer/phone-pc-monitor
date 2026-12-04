@@ -214,8 +214,8 @@ public final class Panel {
         if (ent) animating = true;
         int es = -1;
         if (ent) {
-            es = c.saveLayerAlpha(null, Math.round(255f * anVal(anStart, now, AN_MS)));
-            c.translate(0, anA(14f, 0f, AN_MS, now, anStart));
+            es = c.saveLayerAlpha(null, Math.round(255f * PanelAnim.anVal(anStart, now, AN_MS)));
+            c.translate(0, PanelAnim.anA(14f, 0f, AN_MS, now, anStart));
         }
         float bulge = introBulge(now);
         int vs = -1;
@@ -254,23 +254,6 @@ public final class Panel {
         }
     }
 
-    /** 入场补间：An.val(atMs, now, dur) 等价（power2.out），0 = 未起跑、1 = 落位。 */
-    private static float anVal(long atMs, long now, int dur) {
-        if (atMs == 0) return 1f;
-        float p = (now - atMs) / (float) dur;
-        if (p <= 0f) return 0f;
-        if (p >= 1f) return 1f;
-        float q = 1f - p;
-        return 1f - q * q;
-    }
-
-    /** An.a(from, to, durMs, now) 等价：起点时刻 atMs 上从 from 补到 to。 */
-    private static float anA(float from, float to, int durMs, long now, long atMs) {
-        return from + (to - from) * anVal(atMs, now, durMs);
-    }
-
-    // ══ 起步自检 ═══════════════════════════════════════
-    /** 首个有效数据包起跑，整个生命周期只跑一次（CAL :3155 if(!introDone) runIntro()）。 */
     private void introStart(Data d, long now) {
         if (introDone || introAt != 0 || !d.valid) return;
         introDone = true;
@@ -290,16 +273,16 @@ public final class Panel {
     private float introEnv(float target, float peak, double riseAt, double backAt, float maxAmp, long now) {
         double t = (now - introAt) / 1000d;
         if (t < riseAt) return 0f;
-        if (t < riseAt + IR_RISE) return peak * pw2in((float) ((t - riseAt) / IR_RISE));
+        if (t < riseAt + IR_RISE) return peak * PanelAnim.pw2in((float) ((t - riseAt) / IR_RISE));
         if (t < backAt) return peak;
         float a1 = Math.max(0.8f, Math.min(maxAmp, Math.abs(peak - target) * 0.16f));
         float a2 = a1 * 0.36f;
         double u = t - backAt;
-        if (u < IR_DIP) return peak + (target - a1 - peak) * pw2out((float) (u / IR_DIP));
+        if (u < IR_DIP) return peak + (target - a1 - peak) * PanelAnim.pw2out((float) (u / IR_DIP));
         u -= IR_DIP;
-        if (u < IR_SWELL) return (target - a1) + (a1 + a2) * sineInOut((float) (u / IR_SWELL));
+        if (u < IR_SWELL) return (target - a1) + (a1 + a2) * PanelAnim.sineInOut((float) (u / IR_SWELL));
         u -= IR_SWELL;
-        if (u < IR_SET) return (target + a2) - a2 * pw2inOut((float) (u / IR_SET));
+        if (u < IR_SET) return (target + a2) - a2 * PanelAnim.pw2inOut((float) (u / IR_SET));
         return target;
     }
 
@@ -307,9 +290,9 @@ public final class Panel {
     private float introBulge(long now) {
         if (introAt == 0) return 1f;
         double t = (now - introAt) / 1000d;
-        if (t < 0.6) return 1f + 0.005f * pw2in((float) (t / 0.6));
+        if (t < 0.6) return 1f + 0.005f * PanelAnim.pw2in((float) (t / 0.6));
         if (t < 0.66) return 1.005f;
-        if (t < 1.16) return 1f + 0.005f * (1f - pw2out((float) ((t - 0.66) / 0.5)));
+        if (t < 1.16) return 1f + 0.005f * (1f - PanelAnim.pw2out((float) ((t - 0.66) / 0.5)));
         return 1f;
     }
 
@@ -318,46 +301,10 @@ public final class Panel {
         return introEnv(target, 100f, 0d, 0.90 + idx * 0.015d, 6f, now);
     }
 
-    /** GSAP 的 power 系列就是多项式：Power2 三次；sine.inOut 半余弦。 */
-    private static float pw2in(float u) { return u * u * u; }
-
-    private static float pw2out(float u) { float v = 1 - u; return 1 - v * v * v; }
-
-    private static float pw2inOut(float u) {
-        if (u < 0.5f) return 4 * u * u * u;
-        float v = 2 - 2 * u;
-        return 1 - v * v * v * 0.5f;
-    }
-
-    private static float sineInOut(float u) { return (float) (0.5 - 0.5 * Math.cos(Math.PI * u)); }
-
-    private static float pct100(double v) {
-        return (float) (Double.isNaN(v) ? 0 : Math.max(0, Math.min(100, v)));
-    }
-
     // 铬层重烘条件：主题变了，或核心/磁盘数量变了，或低功耗档切了（曲线是逐帧画的，不进铬层）
     private int bakeTheme = -1, bakeCores = -1, bakeDisks = -1, bakeOld = -1;
 
-    /** 表盘读数换字过渡：旧数上滑淡出、新数顶上来。 */
-    private static final class NumFx {
-        String cur = "", prev = "";
-        long at = 0;
-
-        void set(String s, long now) {
-            if (s.equals(cur)) return;
-            prev = cur;
-            cur = s;
-            at = now;
-        }
-
-        float p(long now) {
-            if (at == 0) return 1f;
-            float v = (now - at) / 220f;
-            return v >= 1f ? 1f : Math.max(0f, v);
-        }
-    }
-
-    private final NumFx cpuNumFx = new NumFx(), gpuNumFx = new NumFx();
+    private final PanelAnim.NumFx cpuNumFx = new PanelAnim.NumFx(), gpuNumFx = new PanelAnim.NumFx();
 
     private static int oldBit() { return Cfg.get().oldMode ? 1 : 0; }
 
@@ -851,7 +798,7 @@ public final class Panel {
             String num = String.valueOf(Math.round(cur));
             int numColor = cur >= 88 ? Ui.crit : Ui.ink;
             float nf = big ? 56 : 48;
-            NumFx fx = big ? cpuNumFx : gpuNumFx;
+            PanelAnim.NumFx fx = big ? cpuNumFx : gpuNumFx;
             fx.set(num, now);
             float np = fx.p(now);
             if (np < 1f && fx.prev.length() > 0) {
@@ -878,7 +825,7 @@ public final class Panel {
         float r1 = 64, h1 = 108;
         float contentTop = r1 + (h1 - 42) / 2f;
         float colW = 124.5f;
-        float cp = pct100(d.cpu), gp = pct100(d.gpuLoad);
+        float cp = PanelAnim.pct100(d.cpu), gp = PanelAnim.pct100(d.gpuLoad);
         cpuPct.set(cp, 800, now);
         gpuPct.set(gp, 800, now);
         // 自检期间宽度和读数都由包络接管（railList 顺序：CPU 轨 / GPU 轨 / 交换轨 / 核心轨）
@@ -921,7 +868,7 @@ public final class Panel {
 
     private void memHead(Canvas c, float top, Data d, long now) {
         boolean miss = Double.isNaN(d.ramPct);
-        float pv = introRun ? introEnv(pct100(d.ramPct), 100f, 0d, 0.92d, 5f, now) : (float) d.ramPct;
+        float pv = introRun ? introEnv(PanelAnim.pct100(d.ramPct), 100f, 0d, 0.92d, 5f, now) : (float) d.ramPct;
         // 右侧 "50% · 7.9/15.9G"（图标与标题在铬层里）：整串都是 .val，只有 <u>%</u> 小号灰
         String p = miss && !introRun ? "--" : Math.round(pv) + "";
         String rest = !miss && !Double.isNaN(d.ramUsed) && !Double.isNaN(d.ramTotal)
@@ -940,7 +887,7 @@ public final class Panel {
     }
 
     private void cells(Canvas c, float top, Data d, long now) {
-        int on = Math.min(RAM_CELLS, Math.round(pct100(d.ramPct) / 100f * RAM_CELLS));
+        int on = Math.min(RAM_CELLS, Math.round(PanelAnim.pct100(d.ramPct) / 100f * RAM_CELLS));
         if (introRun) on = Math.max(0, Math.min(RAM_CELLS,
                 Math.round(introEnv(on, RAM_CELLS, 0d, 0.92d, 1.6f, now))));
         // 未点亮格的轨道底已在铬层里，这里只画点亮的那几格
@@ -957,7 +904,7 @@ public final class Panel {
 
     private void swapRow(Canvas c, float top, Data d, long now) {
         boolean miss = Double.isNaN(d.swapPct);
-        float tv = pct100(d.swapPct);
+        float tv = PanelAnim.pct100(d.swapPct);
         swapPct.set(tv, 800, now);
         float v = introRun ? introRail(tv, 2, now) : swapPct.value(now);
         Ui.railFill(c, ROW_X + 32, top + 0.5f, 178, 14, v, tv, SL_SWAP, now);   // 轨道在铬层
