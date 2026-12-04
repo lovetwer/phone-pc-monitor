@@ -14,6 +14,7 @@ public final class Data {
     public volatile long atMs = 0;          // 收到这一包的本机时刻
 
     public volatile double cpu = 0, cpuTemp = 0, cpuPower = 0, cpuClock = 0, cpuVolt = 0;
+    public volatile boolean sensorsStale = false;   // 服务端降级标记：这组传感器读数是上次的好值
     public volatile double gpuTemp = 0, gpuLoad = 0, gpuMemUsed = 0, gpuMemTotal = 0;
     public volatile double ramUsed = 0, ramTotal = 0, ramPct = 0, swapPct = 0;
     public volatile double netDown = 0, netUp = 0;
@@ -97,6 +98,7 @@ public final class Data {
             // 留旧值等于把上一秒的数当现在的数报给用户。
             cpu = d.optDouble("cpu_percent", Double.NaN);
             cpuTemp = d.optDouble("cpu_temp", Double.NaN);
+            sensorsStale = d.optBoolean("sensors_stale", false);
             cpuPower = d.optDouble("cpu_power_w", Double.NaN);
             cpuClock = d.optDouble("cpu_clock_mhz", Double.NaN);
             cpuVolt = d.optDouble("cpu_volt_v", Double.NaN);

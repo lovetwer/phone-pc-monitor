@@ -37,6 +37,27 @@ public static class HttpRouter
             var ua = ctx.Request.Headers.UserAgent.ToString();
             if (ua.Length > 0) Src.Ua = ua.Length > 200 ? ua[..200] : ua;
 
+            // ── 限流（回环豁免，与鉴权口径一致）──
+            if (!IsLoopback(ctx))
+            {
+                var rpath = ctx.Request.Path.Value ?? "/";
+                var rip = ctx.Connection.RemoteIpAddress?.ToString() ?? "-";
+                bool limited =
+                    ctx.WebSockets.IsWebSocketRequest ? !RateLimits.WsPerIp.TryTake(rip) :
+                    rpath == "/api/pair" ? !RateLimits.PairPerIp.TryTake(rip) :
+                    rpath is "/api/power" or "/api/proc/kill" ? !RateLimits.SensitivePerIp.TryTake(rip) :
+                    rpath.StartsWith("/api/", StringComparison.Ordinal) ? !RateLimits.ApiPerIp.TryTake(rip) :
+                    false;
+                if (limited)
+                {
+                    Log.Warn($"限流拒绝: {rpath} 来自 {rip}");
+                    ctx.Response.StatusCode = 429;
+                    ctx.Response.ContentType = "application/json; charset=utf-8";
+                    await ctx.Response.WriteAsync("{\"ok\":false,\"err\":\"rate limited\"}");
+                    return;
+                }
+            }
+
             if (ctx.WebSockets.IsWebSocketRequest)
             {
                 if (!OriginOk(ctx, lanIp))
@@ -47,11 +68,19 @@ public static class HttpRouter
                 }
                 if (!IsLoopback(ctx) && !IsAuthed(ctx))
                 {
+                    Log.Warn($"WS 401 鉴权失败 path={ctx.Request.Path} ip={ctx.Connection.RemoteIpAddress} tok={TokenOf(ctx)?.Length ?? 0}字");
                     ctx.Response.StatusCode = 401;
                     return;
                 }
                 using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
-                await hub.HandleAsync(socket, ua);
+                try
+                {
+                    await hub.HandleAsync(socket, ua);
+                }
+                catch (Exception e)
+                {
+                    Log.Warn($"WS 会话异常 path={ctx.Request.Path}: {e.Message}");
+                }
                 return;
             }
 
@@ -110,7 +139,7 @@ public static class HttpRouter
             try { h = long.Parse(ctx.Request.Query["h"].ToString()); } catch { }
             int w = 960;
             try { w = Math.Clamp(int.Parse(ctx.Request.Query["w"].ToString()), 240, 1600); } catch { }
-            var jpg = h == 0 ? null : WinShot.Shot(h, w);
+            var jpg = WinShot.Shot(h, w);   // h==0 = 整屏串流（WinShot 内部分支处理）
             if (jpg is null)
             {
                 ctx.Response.StatusCode = 404;
@@ -234,7 +263,7 @@ public static class HttpRouter
             var body = await ReadJson(ctx);
             var code = body?["code"]?.GetValue<string>() ?? "";
             var name = body?["name"]?.GetValue<string>() ?? "";
-            var token = Pairing.Pair(code, name, ctx.Request.Headers.UserAgent.ToString());
+            var token = Pairing.Pair(code, name, ctx.Request.Headers.UserAgent.ToString(), ctx.Connection.RemoteIpAddress?.ToString() ?? "");
             if (token is null)
             {
                 ctx.Response.StatusCode = 403;
@@ -255,6 +284,13 @@ public static class HttpRouter
         app.MapPost("/api/proc/kill", async (HttpContext ctx) =>
         {
             var body = await ReadJson(ctx);
+            // 高危操作：服务端强制要求二次确认标记，客户端没走确认 UI 的请求一律拒绝
+            if (body?["confirm"] is not JsonValue cf || !cf.TryGetValue<bool>(out var cfv) || !cfv)
+            {
+                ctx.Response.StatusCode = 400;
+                await WriteJson(ctx, "{\"ok\":false,\"err\":\"confirmation required\"}");
+                return;
+            }
             int pid = 0;
             try { pid = body?["pid"]?.GetValue<int>() ?? 0; } catch { }
             if (pid <= 4)
@@ -373,12 +409,29 @@ public static class HttpRouter
             var body = await ReadJson(ctx);
             var action = body?["action"]?.GetValue<string>() ?? "";
             var token = body?["token"]?.GetValue<string>() ?? "";
+            var rip2 = ctx.Connection.RemoteIpAddress?.ToString() ?? "";
+            var nowSec = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (RateLimits.PowerGuard.IsLocked(rip2, nowSec))
+            {
+                ctx.Response.StatusCode = 429;
+                await WriteJson(ctx, "{\"ok\":false,\"err\":\"rate limited\"}");
+                return;
+            }
             // 电源口令是这台机器上唯一能干「关机」的凭据，明文 != 会把它变成可时序化的旁路。
             if (!Pairing.SecretEquals(token, want))
             {
+                RateLimits.PowerGuard.RecordFailure(rip2, nowSec);
                 Log.Warn($"电源控制口令错误，来自 {ctx.Connection.RemoteIpAddress}");
                 ctx.Response.StatusCode = 403;
                 await WriteJson(ctx, "{\"ok\":false,\"err\":\"bad token\"}");
+                return;
+            }
+            RateLimits.PowerGuard.RecordSuccess(rip2);
+            // 高危操作二次确认：口令对也要带确认标记（客户端 4 秒「确认?」闸通过后才发）
+            if (body?["confirm"] is not JsonValue pf || !pf.TryGetValue<bool>(out var pfv) || !pfv)
+            {
+                ctx.Response.StatusCode = 400;
+                await WriteJson(ctx, "{\"ok\":false,\"err\":\"confirmation required\"}");
                 return;
             }
 

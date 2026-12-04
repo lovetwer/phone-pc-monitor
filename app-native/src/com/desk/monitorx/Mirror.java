@@ -44,6 +44,7 @@ public final class Mirror {
     private static float scroll = 0;
     private static float dnX, dnY, lastY;
     private static boolean dragging = false;
+    private static int failN = 0;                 // 镜像连续拉图失败计数（窗口关了/断连）
 
     private static final int ROW_H = 36, ROW_Y0 = 118, VISIBLE = 11;
 
@@ -79,7 +80,17 @@ public final class Mirror {
     public static void setWins(String json) { fresh = json; }
 
     public static void setFrame(byte[] jpeg) {
-        if (jpeg == null) return;
+        if (jpeg == null) {
+            // 连续 3 帧拉不到（约 1 秒）＝ 窗口已关或断连，自动退回窗口列表
+            if (++failN >= 3 && mode == 1) {
+                mode = 0;
+                Bitmap old = frame;
+                frame = null;
+                if (old != null) old.recycle();
+            }
+            return;
+        }
+        failN = 0;
         Bitmap bm = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length);
         if (bm == null) return;
         Bitmap old = frame;
@@ -125,6 +136,14 @@ public final class Mirror {
             }
             return;
         }
+        if (x >= 725 && x <= 855 && y >= 24 && y <= 64) {
+            // 整屏串流 = 整屏镜像（h=0），复用镜像的 JPEG 拉图管线
+            viewH = 0;
+            viewTitle = "整屏（电脑桌面）";
+            failN = 0;
+            mode = 1;
+            return;
+        }
         if ((x - 912) * (x - 912) + (y - 44) * (y - 44) <= 30 * 30) {
             close();
             return;
@@ -134,6 +153,7 @@ public final class Mirror {
             if (row >= 0 && row < wins.length && y > 106 && y < 524) {
                 viewH = wins[row].h;
                 viewTitle = wins[row].t;
+                failN = 0;
                 mode = 1;
             }
         }
@@ -171,9 +191,17 @@ public final class Mirror {
         c.restoreToCount(save);
     }
 
+    /** 顶栏右侧的「整屏串流」按钮（725..855, 24..64），列表态与镜像态共用。 */
+    private static void drawStreamBtn(Canvas c) {
+        Ui.rr(c, 725, 24, 855, 64, 10, Ui.dark ? 0x26FFFFFF : 0x14000000);
+        Ui.rrs(c, 725, 24, 855, 64, 10, Ui.cardBorder, 1.2f);
+        Ui.txtC(c, "整屏串流", 790, 44, 15, Ui.ink, Ui.SANS);
+    }
+
     /** 窗口列表态。 */
     private static void drawList(Canvas c) {
         Ui.txtL(c, "窗口镜像", 36, 46, 24, Ui.ink, Ui.SANS_B);
+        drawStreamBtn(c);
         Ui.txtC(c, "×", 912, 44, 26, Ui.dkNameC, Ui.SANS);
 
         Ui.txtL(c, "电脑窗口", 36, 88, 14, Ui.dkNameC, Ui.SANS);
@@ -206,6 +234,7 @@ public final class Mirror {
     /** 全屏镜像态。 */
     private static void drawView(Canvas c) {
         Ui.txtL(c, ellipsize(viewTitle, 700), 36, 46, 20, Ui.ink, Ui.SANS_B);
+        drawStreamBtn(c);
         Ui.txtC(c, "×", 912, 44, 26, Ui.dkNameC, Ui.SANS);
 
         Bitmap bm = frame;
@@ -239,10 +268,11 @@ public final class Mirror {
         try {
             JSONArray a = new JSONObject(j).optJSONArray("wins");
             int n = a == null ? 0 : a.length();
-            Win[] nw = new Win[n];
+            Win[] nw = new Win[n + 1];
+            nw[0] = new Win(0, "整屏（电脑桌面）");       // h=0 = 服务端整屏串流
             for (int i = 0; i < n; i++) {
                 JSONObject o = a.getJSONObject(i);
-                nw[i] = new Win(o.optLong("h", 0), o.optString("t", "?"));
+                nw[i + 1] = new Win(o.optLong("h", 0), o.optString("t", "?"));
             }
             wins = nw;
         } catch (Exception ignored) { }

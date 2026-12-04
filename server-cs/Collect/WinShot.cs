@@ -32,6 +32,7 @@ public static class WinShot
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hWnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd, StringBuilder s, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextLength(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int idx);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
@@ -77,7 +78,7 @@ public static class WinShot
 
     // ── 抓图 ──
 
-    // 350ms 内同窗口的重复请求直接回缓存：手机 2~3fps 轮询，别让抓图/编码比人手快
+    // 120ms 内同窗口的重复请求直接回缓存：手机 ~6fps 轮询，别让抓图/编码比人手快
     static readonly object Gate = new();
     static byte[]? cache;
     static long cacheH, cacheAt;
@@ -87,22 +88,30 @@ public static class WinShot
     {
         lock (Gate)
         {
-            if (cache is not null && cacheH == hwnd && Environment.TickCount64 - cacheAt < 350)
+            if (cache is not null && cacheH == hwnd && Environment.TickCount64 - cacheAt < 120)
                 return cache;
         }
 
         var h = (IntPtr)hwnd;
-        if (!IsWindow(h) || IsIconic(h)) return null;
-        // 取矩形优先 DWM 的真实可见边界：GetWindowRect 在最大化窗口上返回的是伸出
-        // 屏幕的矩形（四周各多出一圈边框），回退 CopyFromScreen 时左上角就缺一块。
+        // hwnd == 0 ＝ 整屏（真·副屏串流）：抓主屏全屏画面
         RECT r = default;
-        bool have = false;
-        if (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT fr, Marshal.SizeOf<RECT>()) == 0)
+        if (hwnd == 0)
         {
-            r = fr;
-            have = r.R > r.L && r.B > r.T;
+            r = new RECT { L = 0, T = 0, R = GetSystemMetrics(0), B = GetSystemMetrics(1) };
         }
-        if (!have && !GetWindowRect(h, out r)) return null;
+        else
+        {
+            if (!IsWindow(h) || IsIconic(h)) return null;
+            // 取矩形优先 DWM 的真实可见边界：GetWindowRect 在最大化窗口上返回的是伸出
+            // 屏幕的矩形（四周各多出一圈边框），回退 CopyFromScreen 时左上角就缺一块。
+            bool have = false;
+            if (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT fr, Marshal.SizeOf<RECT>()) == 0)
+            {
+                r = fr;
+                have = r.R > r.L && r.B > r.T;
+            }
+            if (!have && !GetWindowRect(h, out r)) return null;
+        }
         int w = r.R - r.L, hh = r.B - r.T;
         if (w <= 0 || hh <= 0 || w > 8192 || hh > 8192) return null;
 

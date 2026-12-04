@@ -20,6 +20,7 @@ public sealed class HardwareSensors
     readonly object _gate = new();
     Computer? _computer;
     int _misses;
+    Sample? _lastGood;   // 降级用：短暂读不到时先顶上次的好值，并置 sensors_stale=true
     public double LastOkAt { get; private set; }
 
     /// <summary>"ok" | "blocked" | "needs_elevation"（规格 §3.1 的 selftest 字段）</summary>
@@ -72,7 +73,9 @@ public sealed class HardwareSensors
                 c.Accept(visitor);
                 var sample = Read(c);
 
+                if (sample.CpuTemp is not null || sample.GpuTemp is not null) _lastGood = sample;
                 State.SetAll(
+                    ("sensors_stale", sample.CpuTemp is null && sample.GpuTemp is null),
                     ("cpu_temp", sample.CpuTemp),
                     ("cpu_power_w", sample.CpuPower),
                     ("cpu_clock_mhz", sample.CpuClock),
@@ -90,8 +93,25 @@ public sealed class HardwareSensors
                     {
                         Log.Warn("连续 3 次无温度数据：驱动未加载或传感器被拦，重建连接并清空读数");
                         State.ClearSensors();
+                        State.Set("sensors_stale", true);
                         Reopen();
                         _misses = 0;
+                    }
+                    else if (_lastGood is not null)
+                    {
+                        // 降级：1~2 次读空先回填上次的好值（已由上面 SetAll 置 sensors_stale=true），
+                        // 监控链路不断流；前端看到 stale 就知道这组数是旧的。
+                        var g = _lastGood;
+                        State.SetAll(
+                            ("cpu_temp", g.CpuTemp),
+                            ("cpu_power_w", g.CpuPower),
+                            ("cpu_clock_mhz", g.CpuClock),
+                            ("cpu_volt_v", g.CpuVolt),
+                            ("gpu_temp", g.GpuTemp),
+                            ("gpu_load", g.GpuLoad),
+                            ("gpu_mem_used_gb", g.GpuMemUsedGb),
+                            ("gpu_mem_total_gb", g.GpuMemTotalGb),
+                            ("fans", g.Fans));
                     }
                 }
                 else
@@ -105,8 +125,10 @@ public sealed class HardwareSensors
             }
             catch (Exception e)
             {
+                // 降级：采样抛错不清空整链——有上次好值就顶着并标 stale，没有才清
                 Log.Error("传感器采样失败，重建连接", e);
-                State.ClearSensors();
+                if (_lastGood is null) State.ClearSensors();
+                State.Set("sensors_stale", true);
                 Reopen();
             }
 

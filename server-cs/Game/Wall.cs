@@ -373,6 +373,12 @@ public static class Wall
             if (!resp.IsSuccessStatusCode) return false;
             var data = resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
             if (data.Length < 1024) return false;
+            // 单文件大小上限（settings.json 的 max_file_mb，默认 10MB）：远程图床给多大的包都不能照单全收落盘
+            if (data.Length > AppSettings.MaxFileMb * 1024 * 1024)
+            {
+                Log.Warn($"壁纸下载超过大小上限 {AppSettings.MaxFileMb}MB，已丢弃: {url}");
+                return false;
+            }
             File.WriteAllBytes(outPath, data);
             return true;
         }

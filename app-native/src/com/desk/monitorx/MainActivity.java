@@ -149,6 +149,11 @@ public class MainActivity extends Activity implements Net.Sink {
     }
 
     @Override
+    public void onBackPressed() {
+        super.onBackPressed();
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
         stopDiscovery();
@@ -338,6 +343,7 @@ public class MainActivity extends Activity implements Net.Sink {
         }
         // 窗口镜像页同理
         if (Mirror.busy()) {
+            startMirrorFetch();                      // 兜底：拉图线程万一段了，一碰就续上
             Mirror.touch(e.getActionMasked(), x, y);
             forceDraw();
             return true;
@@ -451,16 +457,14 @@ public class MainActivity extends Activity implements Net.Sink {
     private void startMirrorFetch() {
         if (fetchMirror) return;
         fetchMirror = true;
-        new Thread(() -> {
+        Bg.run("mirror", () -> {
             while (Mirror.busy()) {
                 try {
                     if (Mirror.viewMode()) {
                         byte[] b = Net.httpBytes("/api/winshot?h=" + Mirror.viewH() + "&w=960", 3000);
-                        if (b != null) {
-                            Mirror.setFrame(b);
-                            forceDraw();
-                        }
-                        Thread.sleep(300);
+                        Mirror.setFrame(b);           // null = 连续失败会自动退回窗口列表
+                        forceDraw();
+                        Thread.sleep(150);
                     } else {
                         String j = Net.httpGet("/api/windows", 3000);
                         if (j != null) {
@@ -470,11 +474,12 @@ public class MainActivity extends Activity implements Net.Sink {
                         Thread.sleep(800);
                     }
                 } catch (Exception ignored) {
-                    break;
+                    // 一次网络异常不能把整个拉图线程搞死，歇会儿继续
+                    try { Thread.sleep(500); } catch (Exception e2) { break; }
                 }
             }
             fetchMirror = false;
-        }, "mirror").start();
+        });
     }
 
     /** 任务管理器页开着才轮询 /api/procs，一秒一刷；关了线程自己退。 */
@@ -484,7 +489,7 @@ public class MainActivity extends Activity implements Net.Sink {
     private void startProcFetch() {
         if (fetchProcs) return;
         fetchProcs = true;
-        new Thread(() -> {
+        Bg.run("procs", () -> {
             while (Procs.want) {
                 try {
                     String j = Net.httpGet("/api/procs", 3000);
@@ -496,7 +501,7 @@ public class MainActivity extends Activity implements Net.Sink {
                 try { Thread.sleep(1000); } catch (InterruptedException ie) { break; }
             }
             fetchProcs = false;
-        }, "procs").start();
+        });
     }
 
     private void tap(float x, float y) {
@@ -579,7 +584,7 @@ public class MainActivity extends Activity implements Net.Sink {
      */
     private void musicAction(final int a) {
         forceDraw();                                     // 按压弹跳先走起来，不等回包
-        new Thread(() -> {
+        Bg.run("cmd", () -> {
             try {
                 switch (a) {
                     case Music.A_PREV: Net.httpPost("/api/music/control", "{\"action\":\"prev\"}", 4000); break;
@@ -593,7 +598,7 @@ public class MainActivity extends Activity implements Net.Sink {
                         break;
                 }
             } catch (Exception ignored) { }
-        }, "cmd").start();
+        });
     }
 
     private void openSettings() {

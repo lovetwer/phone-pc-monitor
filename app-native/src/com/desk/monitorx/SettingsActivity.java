@@ -125,27 +125,12 @@ public class SettingsActivity extends Activity {
     private static final int V_DOWN = 11, V_MUTE = 12, V_UP = 13;
     private static final int TL_RECHECK = 21, TL_SYSSET = 22, TL_REPAIR = 23;
 
-    private static final class Item {
-        int kind, col, id;
-        String label = "";
-        String value = "";
-        String[] opts;
-        int[] optIds;
-        int sel = -1;
-        boolean action;        // SEG：true=瞬时按钮（电源/音量/工具），false=选择器
-        boolean pwd;           // FIELD
-        float lo, hi, step, v; // SLIDER
-        float l, t, r, b;      // layout() 写入
-        float[] edges;         // SEG 每个按钮的左右边界
-        float boxL, boxT, boxW, boxH;
-        An tw;                 // 开关补间 / 段控药丸滑动（transition .18s）
-    }
 
-    private final List<Item> items = new ArrayList<Item>();
+    private final List<SettingsItem> items = new ArrayList<SettingsItem>();
     private Stage stage;
     private FrameLayout root;
     private EditText editor;
-    private Item editing;
+    private SettingsItem editing;
 
     private String[][] sessRows, selfRows;
     private String note = null;
@@ -155,7 +140,7 @@ public class SettingsActivity extends Activity {
     private long armedAt;
     private boolean armedNote;              // 当前 note 是不是确认提示（超时要自己收回去）
 
-    private Item pressSeg, dragSl, tapped;
+    private SettingsItem pressSeg, dragSl, tapped;
     private int pressIdx = -1;
     private float downY, lastY;
     private boolean panning, closePress, outPress;
@@ -285,8 +270,8 @@ public class SettingsActivity extends Activity {
     }
 
     // ══ 建行 ═════════════════════════════════════════════════
-    private Item add(int kind, int col, int id, String label) {
-        Item it = new Item();
+    private SettingsItem add(int kind, int col, int id, String label) {
+        SettingsItem it = new SettingsItem();
         it.kind = kind;
         it.col = col;
         it.id = id;
@@ -295,16 +280,16 @@ public class SettingsActivity extends Activity {
         return it;
     }
 
-    private Item seg(int col, int id, String label, String[] opts, int[] ids, boolean act) {
-        Item it = add(SEG, col, id, label);
+    private SettingsItem seg(int col, int id, String label, String[] opts, int[] ids, boolean act) {
+        SettingsItem it = add(SEG, col, id, label);
         it.opts = opts;
         it.optIds = ids;
         it.action = act;
         return it;
     }
 
-    private Item slider(int col, int id, String label, float lo, float hi, float step) {
-        Item it = add(SL, col, id, label);
+    private SettingsItem slider(int col, int id, String label, float lo, float hi, float step) {
+        SettingsItem it = add(SL, col, id, label);
         it.lo = lo;
         it.hi = hi;
         it.step = step;
@@ -323,7 +308,7 @@ public class SettingsActivity extends Activity {
         add(SEC, 0, 0, "控制 PC");
         seg(0, ID_POWER, "电源", new String[]{"锁屏", "睡眠", "重启", "关机"},
                 new int[]{PW_LOCK, PW_SLEEP, PW_RESTART, PW_SHUTDOWN}, true);
-        Item tk = add(FIELD, 0, ID_PTK, "电源口令");
+        SettingsItem tk = add(FIELD, 0, ID_PTK, "电源口令");
         tk.pwd = true;
         slider(0, ID_HOLD, "待机保留", 3, 60, 1);
         add(TEXT, 0, ID_NOTE, "");
@@ -380,35 +365,27 @@ public class SettingsActivity extends Activity {
         slVal(ID_LEAD, g.lead);
         slVal(ID_GAIN, (float) (g.micGain * 100));
         str(ID_SERVER, g.host + ":" + g.httpPort + "  ws " + g.wsPort);
-        str(ID_PAIRST, g.paired() ? "已配对 " + shortTok(g.token) : "未配对");
-        str(ID_DEV, empty(g.deviceName) ? "未命名" : g.deviceName);
-        str(ID_PTK, empty(g.powerToken) ? "" : dots(g.powerToken.trim().length()));
-        str(ID_LSRC, empty(lyricSrc) ? "—" : lyricSrc);
+        str(ID_PAIRST, g.paired() ? "已配对 " + SettingsText.shortTok(g.token) : "未配对");
+        str(ID_DEV, SettingsText.empty(g.deviceName) ? "未命名" : g.deviceName);
+        str(ID_PTK, SettingsText.empty(g.powerToken) ? "" : SettingsText.dots(g.powerToken.trim().length()));
+        str(ID_LSRC, SettingsText.empty(lyricSrc) ? "—" : lyricSrc);
         str(ID_MICST, micKnown ? micText() : "读取中…");
         str(ID_NOTE, note == null ? "" : note);
     }
 
-    private static boolean empty(String s) {
-        return s == null || s.isEmpty();
-    }
 
-    private static String shortTok(String t) {
-        return t.length() <= 6 ? t : t.substring(0, 6) + "…";
-    }
 
-    private static String dots(int n) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < Math.min(n, 12); i++) sb.append('•');
-        return sb.toString();
-    }
 
-    private Item find(int id) {
+
+
+
+    private SettingsItem find(int id) {
         for (int i = 0; i < items.size(); i++) if (items.get(i).id == id) return items.get(i);
         return null;
     }
 
     private void segSel(int id, int which) {
-        Item it = find(id);
+        SettingsItem it = find(id);
         if (it == null || it.sel == which) return;
         if (it.tw == null) {
             it.tw = new An(Math.max(0, which));
@@ -419,19 +396,19 @@ public class SettingsActivity extends Activity {
     }
 
     private void swTarget(int id, boolean on) {
-        Item it = find(id);
+        SettingsItem it = find(id);
         if (it == null) return;
         if (it.tw == null) it.tw = new An(on ? 1 : 0);
         else it.tw.set(on ? 1 : 0, 180, System.currentTimeMillis());
     }
 
     private void slVal(int id, float v) {
-        Item it = find(id);
+        SettingsItem it = find(id);
         if (it != null) it.v = v;
     }
 
     private void str(int id, String s) {
-        Item it = find(id);
+        SettingsItem it = find(id);
         if (it != null) it.value = s;
     }
 
@@ -444,7 +421,7 @@ public class SettingsActivity extends Activity {
             float secs = 0, fixed = 0;
             boolean first = true;
             for (int i = 0; i < items.size(); i++) {
-                Item it = items.get(i);
+                SettingsItem it = items.get(i);
                 if (it.col != col) continue;
                 it.l = cl;
                 it.r = cr;                     // 先给宽度，wrap() 才量得准
@@ -464,7 +441,7 @@ public class SettingsActivity extends Activity {
             float y = BODY_T;
             boolean border = false;             // .setsec + .setrow{border-top:0}
             for (int i = 0; i < items.size(); i++) {
-                Item it = items.get(i);
+                SettingsItem it = items.get(i);
                 if (it.col != col) continue;
                 if (it.kind == SEC) {
                     it.t = y + (border ? SEC_TOP : SEC_FIRST_TOP);
@@ -502,7 +479,7 @@ public class SettingsActivity extends Activity {
     }
 
     /** 控件盒子靠右摆；段控按钮宽度按 measureText + padding 13 量（等价 CSS 的 auto 宽度）。 */
-    private void measure(Item it) {
+    private void measure(SettingsItem it) {
         float cy = (it.t + it.b) / 2;
         if (it.kind == SEG) {
             float w = 2;
@@ -539,7 +516,7 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    private int nRows(Item it) {
+    private int nRows(SettingsItem it) {
         String[][] rows = it.id == ID_SESS ? sessRows : selfRows;
         return rows == null ? 1 : Math.max(1, rows.length);
     }
@@ -547,13 +524,11 @@ public class SettingsActivity extends Activity {
     /**
      * 一个 TEXT 行的正文：#pwnote 是运行时状态（存在 note 里，可点掉），其余都是建行时给定的常量。
      */
-    private static String textOf(Item it) {
-        return it.id == ID_NOTE ? it.value : it.label;
-    }
 
-    private int textLines(Item it) {
-        String s = textOf(it);
-        if (empty(s)) return 0;
+
+    private int textLines(SettingsItem it) {
+        String s = SettingsText.textOf(it, ID_NOTE);
+        if (SettingsText.empty(s)) return 0;
         return wrap(s, it.r - it.l).size();
     }
 
@@ -642,7 +617,7 @@ public class SettingsActivity extends Activity {
         cv.restoreToCount(save);
     }
 
-    private void drawItem(Canvas c, Item it, long now, boolean dk, int ink, int hair,
+    private void drawItem(Canvas c, SettingsItem it, long now, boolean dk, int ink, int hair,
                           int secC, int trk, int onC) {
         float cy = (it.t + it.b) / 2;
         if (it.kind == SEC) {
@@ -711,7 +686,7 @@ public class SettingsActivity extends Activity {
                 Ui.rrs(c, it.boxL + .5f, it.boxT + .5f, it.boxL + TOK_W - .5f,
                         it.boxT + TOK_H - .5f, TOK_RAD,
                         editing == it ? onC : hair, editing == it ? 1.5f : 1);
-                boolean blank = empty(it.value);
+                boolean blank = SettingsText.empty(it.value);
                 String show = blank ? (it.id == ID_PTK ? "仅存本机" : "点这里改")
                         : Ui.ellipsize(it.value, TOK_W - 16, 12, Ui.SANS);
                 Ui.txtL(c, show, it.boxL + 8, cy, 12, blank ? secC : ink, Ui.SANS);
@@ -720,7 +695,7 @@ public class SettingsActivity extends Activity {
             }
             case INFO: {
                 Ui.txtL(c, it.label, it.l, cy, ROW_FS, ink, Ui.SANS);
-                Ui.txtR(c, Ui.ellipsize(empty(it.value) ? "—" : it.value, 150, 12, Ui.SANS),
+                Ui.txtR(c, Ui.ellipsize(SettingsText.empty(it.value) ? "—" : it.value, 150, 12, Ui.SANS),
                         it.r, cy, 12, secC, Ui.SANS);
                 break;
             }
@@ -737,7 +712,7 @@ public class SettingsActivity extends Activity {
                     }
                     Ui.txtL(c, Ui.ellipsize(row[0] == null ? "" : row[0], it.r - lx - 60, LIST_FS, Ui.SANS),
                             lx, ry, LIST_FS, dk ? LIST_C_D : LIST_C_L, Ui.SANS);
-                    if (row.length > 1 && !empty(row[1]))
+                    if (row.length > 1 && !SettingsText.empty(row[1]))
                         Ui.txtR(c, row[1], it.r, ry, LIST_FS, ink,
                                 hasDigit(row[1]) ? Ui.MONO_B : Ui.SANS_B);
                     Ui.hline(c, it.l, it.r, it.t + (i + 1) * LIST_PITCH + .5f,
@@ -746,8 +721,8 @@ public class SettingsActivity extends Activity {
                 break;
             }
             case TEXT: {
-                String s = textOf(it);
-                if (empty(s)) break;
+                String s = SettingsText.textOf(it, ID_NOTE);
+                if (SettingsText.empty(s)) break;
                 boolean note = it.id == ID_NOTE;
                 int col = note ? (dk ? NOTE_C_D : NOTE_C_L) : secC;
                 float fs = note || it.id == ID_KEEP ? NOTE_FS : SEC_FS;
@@ -762,7 +737,7 @@ public class SettingsActivity extends Activity {
     }
 
     /** .setseg button.on 的药丸：CSS 没给它过渡，但 140ms 滑动能把「点到了哪一档」说清楚。 */
-    private void segPill(Canvas c, Item it, long now, int onC) {
+    private void segPill(Canvas c, SettingsItem it, long now, int onC) {
         int n = it.opts.length;
         float p = it.tw == null ? it.sel : it.tw.value(now);
         int i = (int) Math.floor(p);
@@ -778,7 +753,7 @@ public class SettingsActivity extends Activity {
     }
 
     /** 紧跟小标题的第一行不画 border-top（CSS .setsec + .setrow{border-top:0}）。 */
-    private boolean noBorder(Item it) {
+    private boolean noBorder(SettingsItem it) {
         int i = items.indexOf(it);
         return i > 0 && items.get(i - 1).kind == SEC;
     }
@@ -798,7 +773,7 @@ public class SettingsActivity extends Activity {
         return SOLID;
     }
 
-    private String slText(Item it) {
+    private String slText(SettingsItem it) {
         if (it.id == ID_LEAD) return fmtLead((int) it.v);
         if (it.id == ID_GAIN) return Math.round(it.v) + "%";
         return Math.round(it.v) + "s";
@@ -852,7 +827,7 @@ public class SettingsActivity extends Activity {
                 panning = false;
                 closePress = inClose(x, y);
                 outPress = !closePress && (x < CARD_L || x > CARD_R || y < CARD_T || y > CARD_B);
-                Item it = hit(x, y + scroll);
+                SettingsItem it = hit(x, y + scroll);
                 tapped = it;
                 pressSeg = null;
                 pressIdx = -1;
@@ -888,14 +863,14 @@ public class SettingsActivity extends Activity {
             case MotionEvent.ACTION_CANCEL: {
                 boolean up = e.getActionMasked() == MotionEvent.ACTION_UP;
                 if (dragSl != null) {
-                    Item it = dragSl;
+                    SettingsItem it = dragSl;
                     dragSl = null;
                     flushSlider(it);
                     clearPress();
                     return true;
                 }
                 int idx = pressIdx;
-                Item seg = pressSeg;
+                SettingsItem seg = pressSeg;
                 boolean wasClose = closePress, wasOut = outPress;
                 clearPress();
                 if (!up || panning) return true;
@@ -910,7 +885,7 @@ public class SettingsActivity extends Activity {
                     return true;
                 }
                 if (tapped == null || hit(x, y + scroll) != tapped) return true;
-                Item it = tapped;
+                SettingsItem it = tapped;
                 if (it.kind == SEG) {
                     int k = segIdx(it, x);
                     if (k >= 0) onSeg(it, k);
@@ -955,17 +930,17 @@ public class SettingsActivity extends Activity {
         return x >= CLOSE_L && x <= CLOSE_L + CLOSE_S && y >= CLOSE_T && y <= CLOSE_T + CLOSE_S;
     }
 
-    private Item hit(float x, float y) {
+    private SettingsItem hit(float x, float y) {
         if (y < BODY_T - 6) return null;
         for (int i = 0; i < items.size(); i++) {
-            Item it = items.get(i);
+            SettingsItem it = items.get(i);
             if (it.kind == SEC) continue;
             if (x >= it.l && x <= it.r && y >= it.t - 1 && y <= it.b + 1) return it;
         }
         return null;
     }
 
-    private int segIdx(Item it, float x) {
+    private int segIdx(SettingsItem it, float x) {
         if (it == null || it.edges == null) return -1;
         if (x < it.boxL - 4 || x > it.boxL + it.boxW + 4) return -1;
         for (int i = 0; i < it.opts.length; i++)
@@ -974,7 +949,7 @@ public class SettingsActivity extends Activity {
     }
 
     // ══ 滑杆 ═════════════════════════════════════════════════
-    private void applySlider(Item it, float x) {
+    private void applySlider(SettingsItem it, float x) {
         float f = (x - it.boxL - SL_TH / 2) / (SL_W - SL_TH);   // 与 drawItem 的钮心公式互逆
         if (f < 0) f = 0;
         if (f > 1) f = 1;
@@ -996,7 +971,7 @@ public class SettingsActivity extends Activity {
         invalidate();
     }
 
-    private void flushSlider(Item it) {
+    private void flushSlider(SettingsItem it) {
         if (it.id == ID_GAIN) {
             mh.removeCallbacks(gainTask);
             pushGain();
@@ -1021,7 +996,7 @@ public class SettingsActivity extends Activity {
     };
 
     // ══ 动作 ═════════════════════════════════════════════════
-    private void onSeg(Item it, int idx) {
+    private void onSeg(SettingsItem it, int idx) {
         Cfg g = Cfg.get();
         int v = it.optIds[idx];
         switch (it.id) {
@@ -1063,7 +1038,7 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    private void onSwitch(Item it) {
+    private void onSwitch(SettingsItem it) {
         Cfg g = Cfg.get();
         if (it.id == ID_OLD) {
             g.oldMode = !g.oldMode;               // 帧率上限/发光/阴影都是即时读 Cfg，不用重载
@@ -1134,7 +1109,7 @@ public class SettingsActivity extends Activity {
             return;
         }
         if (opt != PW_LOCK && !guard(ID_POWER, opt, null)) return;
-        post2("/api/power", "{\"action\":\"" + act + "\",\"token\":\"" + esc(tok) + "\"}",
+        post2("/api/power", PowerActions.body(act, tok),
                 new CB() {
                     @Override
                     public void on(String code, String body) {
@@ -1157,7 +1132,7 @@ public class SettingsActivity extends Activity {
         String err = o == null ? null : o.optString("err", null);
         if ("power disabled".equals(err)) err = "PC 端没设 power_token，电源控制是关的";
         else if ("bad token".equals(err)) err = "口令不对（PC settings.json 的 power_token）";
-        else if (empty(err)) err = "HTTP " + code;
+        else if (SettingsText.empty(err)) err = "HTTP " + code;
         return "未执行：" + err;
     }
 
@@ -1346,7 +1321,7 @@ public class SettingsActivity extends Activity {
         micOn = mi.optBoolean("on", false);
         micLeft = mi.optInt("left", 0);
         String e = mi.optString("err", null);
-        micErr = empty(e) || "null".equals(e) ? null : e;
+        micErr = SettingsText.empty(e) || "null".equals(e) ? null : e;
         double g = mi.optDouble("gain", Double.NaN);
         if (!Double.isNaN(g)) Cfg.get().gainSet(g);   // 基线 refresh() 也是拿 LASTMIC.gain 回灌滑杆
     }
@@ -1379,7 +1354,7 @@ public class SettingsActivity extends Activity {
                 Calendar cal = Calendar.getInstance();
                 cal.setTimeInMillis(s.optLong("start", 0) * 1000L);
                 String name = s.optString("name", "");
-                if (empty(name)) name = s.optString("exe", "—");
+                if (SettingsText.empty(name)) name = s.optString("exe", "—");
                 out.add(new String[]{
                         trimTo(name, 10) + "  " + p2(cal.get(Calendar.HOUR_OF_DAY)) + ":"
                                 + p2(cal.get(Calendar.MINUTE)),
@@ -1521,7 +1496,7 @@ public class SettingsActivity extends Activity {
      * 全按 .settok 烘（radius 8、#fff / #161c19、发丝描边），边打边写回 Cfg —— 等价基线
      * #set-ptok 的 change 事件（pTokSet()），不需要「保存」按钮；键盘挡住也能从底下的行看到实时值。
      */
-    private void openEditor(Item it) {
+    private void openEditor(SettingsItem it) {
         if (it == null || it.kind != FIELD) return;
         editing = it;
         if (editor == null) editor = makeEditor();
@@ -1578,7 +1553,7 @@ public class SettingsActivity extends Activity {
         return e;
     }
 
-    private void placeEditor(Item it) {
+    private void placeEditor(SettingsItem it) {
         if (editor == null || it == null || sc <= 0) return;
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 Math.round(it.boxW * sc), Math.round(it.boxH * sc));
@@ -1613,7 +1588,7 @@ public class SettingsActivity extends Activity {
         str(editing == null ? ID_PTK : editing.id,
                 editing != null && editing.id == ID_DEV
                         ? (s.isEmpty() ? "未命名" : s)
-                        : (s.isEmpty() ? "" : dots(s.length())));
+                        : (s.isEmpty() ? "" : SettingsText.dots(s.length())));
         invalidate();
     }
 

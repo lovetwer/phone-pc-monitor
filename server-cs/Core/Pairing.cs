@@ -46,7 +46,7 @@ public static class Pairing
                     var node = JsonNode.Parse(File.ReadAllText(Paths.PairingFile)) as JsonObject;
                     if (node is not null)
                     {
-                        _code = node["code"]?.GetValue<string>() ?? "";
+                        _code = SecretStore.Unprotect(node["code"]?.GetValue<string>() ?? "");
                         if (node["clients"] is JsonArray arr)
                         {
                             foreach (var it in arr)
@@ -54,7 +54,7 @@ public static class Pairing
                                 if (it is not JsonObject o) continue;
                                 _clients.Add(new Client
                                 {
-                                    Token = o["token"]?.GetValue<string>() ?? "",
+                                    Token = SecretStore.Unprotect(o["token"]?.GetValue<string>() ?? ""),
                                     Name = o["name"]?.GetValue<string>() ?? "",
                                     Ua = o["ua"]?.GetValue<string>() ?? "",
                                     Created = o["created"]?.GetValue<long>() ?? 0,
@@ -107,14 +107,14 @@ public static class Pairing
             {
                 arr.Add(new JsonObject
                 {
-                    ["token"] = c.Token,
+                    ["token"] = SecretStore.Protect(c.Token),
                     ["name"] = c.Name,
                     ["ua"] = c.Ua,
                     ["created"] = c.Created,
                     ["last_seen"] = c.LastSeen,
                 });
             }
-            var o = new JsonObject { ["code"] = _code, ["clients"] = arr };
+            var o = new JsonObject { ["code"] = SecretStore.Protect(_code), ["clients"] = arr };
             var tmp = Paths.PairingFile + ".tmp";
             File.WriteAllText(tmp, o.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
             File.Move(tmp, Paths.PairingFile, overwrite: true);
@@ -122,15 +122,28 @@ public static class Pairing
         catch (Exception e) { Log.Warn("pairing.json 写入失败: " + e.Message); }
     }
 
-    /// <summary>用配对码换 token。码不对返回 null。</summary>
-    public static string? Pair(string code, string name, string ua)
+    /// <summary>用配对码换 token。码不对返回 null。remoteKey（来源 IP）参与失败锁定。</summary>
+    public static string? Pair(string code, string name, string ua, string remoteKey = "")
     {
         code = (code ?? "").Trim();
+        var nowSec = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        // 6 位配对码只有 90 万种：同 IP 连续猜错要锁定，否则局域网内可暴力穷举
+        if (RateLimits.PairGuard.IsLocked(remoteKey, nowSec))
+        {
+            Log.Warn($"配对尝试被锁定（来源 {remoteKey}），请稍后再试");
+            return null;
+        }
         lock (Gate)
         {
             // 6 位数字只有 100 万种，能时序化的话几轮就能猜出来 —— 同样走定长时间比较
-            if (!IsSixDigits(code) || !SecretEquals(code, _code)) return null;
-            var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+            if (!IsSixDigits(code) || !SecretEquals(code, _code))
+            {
+                RateLimits.PairGuard.RecordFailure(remoteKey, nowSec);
+                return null;
+            }
+            RateLimits.PairGuard.RecordSuccess(remoteKey);
+            // 长期 token 升到 32 字节（256 位）随机；老 16 字节 token 仍可通过 IsValid 校验，不踢已配对设备
+            var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
             var c = new Client
             {
                 Token = token,

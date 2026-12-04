@@ -64,7 +64,7 @@ public final class Music {
     private int curIdx = -2;
     private int fadeIdx = -2;
     private long fadeAt = 0;
-    private final Tw lyrScroll = new Tw();
+    private final MusicTw lyrScroll = new MusicTw();
     private float scrollFrom = 0, scrollTo = 0, scrollY = 0;
     private float[] cum = null;                                  // 当前行每个字的累计宽度
 
@@ -91,8 +91,8 @@ public final class Music {
     static volatile String sharedArtKey = "";
 
     // 动效
-    private final Tw entTitle = new Tw(), entArtist = new Tw(), entDisc = new Tw();
-    private final Tw[] btnTw = {null, new Tw(), new Tw(), new Tw(), new Tw(), new Tw(), new Tw(), new Tw(), new Tw()};
+    private final MusicTw entTitle = new MusicTw(), entArtist = new MusicTw(), entDisc = new MusicTw();
+    private final MusicTw[] btnTw = {null, new MusicTw(), new MusicTw(), new MusicTw(), new MusicTw(), new MusicTw(), new MusicTw(), new MusicTw(), new MusicTw()};
     private final long[] btnAt = new long[10];
     private boolean iconPause = false;
 
@@ -134,7 +134,7 @@ public final class Music {
         long now = System.currentTimeMillis();
         if (now - btnAt[act] < 220) return;
         btnAt[act] = now;
-        btnTw[act].play(now, 400, Tw.BACK, act == A_PLAY ? 2.5f : 2.2f);
+        btnTw[act].play(now, 400, MusicTw.BACK, act == A_PLAY ? 2.5f : 2.2f);
     }
 
     /** 提前量（ms）：宿主从设置里灌，0~300，与基线同量程。 */
@@ -199,9 +199,9 @@ public final class Music {
 
     /** gsap.from('#mtitle,#martist,.discwrap',{y:18,autoAlpha:0,.55s,stagger .09,power3.out}) */
     private void playEntry(long now) {
-        entTitle.play(now, 550, Tw.QUART, 0);
-        entArtist.play(now + 90, 550, Tw.QUART, 0);
-        entDisc.play(now + 180, 550, Tw.QUART, 0);
+        entTitle.play(now, 550, MusicTw.QUART, 0);
+        entArtist.play(now + 90, 550, MusicTw.QUART, 0);
+        entDisc.play(now + 180, 550, MusicTw.QUART, 0);
     }
 
     private void fetchLyrics(final String title, final String artist) {
@@ -756,7 +756,7 @@ public final class Music {
             if (Math.abs(tgt - scrollTo) > 0.01f) {
                 scrollFrom = scrollY;
                 scrollTo = tgt;
-                lyrScroll.play(now, 500, Tw.LYR, 0);   // .lyr{ transition:transform .5s cubic-bezier(.22,.61,.36,1) }
+                lyrScroll.play(now, 500, MusicTw.LYR, 0);   // .lyr{ transition:transform .5s cubic-bezier(.22,.61,.36,1) }
             }
         }
         scrollY = lyrScroll.busy() ? scrollFrom + (scrollTo - scrollFrom) * lyrScroll.p(now) : scrollTo;
@@ -782,17 +782,17 @@ public final class Music {
                     drawKaraoke(c, i, text, RIGHT_X, cy, t + leadMs / 1000.0, d.mPlaying, fade);
                 } else {
                     Ui.txt(c, Ui.ellipsize(text, RIGHT_W, 23, Ui.SANS_M), RIGHT_X + RIGHT_W / 2, cy, 23,
-                            withAlpha(LYR_HOT, fade), Ui.SANS_M, Paint.Align.CENTER);
+                            MusicTw.withAlpha(LYR_HOT, fade), Ui.SANS_M, Paint.Align.CENTER);
                 }
             } else {
                 int col = LYR_DIM;
                 if (i == fadeIdx) {
                     float q = (now - fadeAt) / 300f;
-                    if (q < 1f) col = mix(LYR_HOT, LYR_DIM, q);
+                    if (q < 1f) col = MusicTw.mix(LYR_HOT, LYR_DIM, q);
                     else fadeIdx = -2;
                 }
                 Ui.txt(c, Ui.ellipsize(text, RIGHT_W, 19, Ui.SANS), RIGHT_X + RIGHT_W / 2, cy, 19,
-                        withAlpha(col, fade), Ui.SANS, Paint.Align.CENTER);
+                        MusicTw.withAlpha(col, fade), Ui.SANS, Paint.Align.CENTER);
             }
         }
         c.restoreToCount(sv);
@@ -858,7 +858,7 @@ public final class Music {
         }
 
         // 先整行灰
-        Ui.txtL(c, Ui.ellipsize(text, RIGHT_W, 23, Ui.SANS_M), x, cy, 23, withAlpha(LYR_BASE, fade), Ui.SANS_M);
+        Ui.txtL(c, Ui.ellipsize(text, RIGHT_W, 23, Ui.SANS_M), x, cy, 23, MusicTw.withAlpha(LYR_BASE, fade), Ui.SANS_M);
         if (ci < 0) return;
 
         double s0 = t0 + w[ci] / 100.0;
@@ -875,7 +875,7 @@ public final class Music {
         int save = c.save();
         c.clipRect(x - 2, cy - LYR_ROW / 2, clipX, cy + LYR_ROW / 2);
         // 单遍实画：偏移叠影会让整行发糊，发光交给唱位光标
-        Ui.txtL(c, Ui.ellipsize(text, RIGHT_W, 23, Ui.SANS_M), x, cy, 23, withAlpha(LYR_HOT, fade), Ui.SANS_M);
+        Ui.txtL(c, Ui.ellipsize(text, RIGHT_W, 23, Ui.SANS_M), x, cy, 23, MusicTw.withAlpha(LYR_HOT, fade), Ui.SANS_M);
         c.restoreToCount(save);
         if (p < 1) {
             // 唱位光标：柔晕 + 亮芯，贴着逐字推进的边界走
@@ -952,16 +952,16 @@ public final class Music {
             while (y > bottom) {
                 float top = Math.max(bottom, y - 3);
                 float t = 1f - (top - bottom) / Math.max(1f, VIZ_H * v);
-                Ui.P.setColor(withAlpha(0xFFFFFFFF, Math.min(1f, mA) * (0.45f + 0.36f * t)));
+                Ui.P.setColor(MusicTw.withAlpha(0xFFFFFFFF, Math.min(1f, mA) * (0.45f + 0.36f * t)));
                 c.drawRect(x, top, x + BAR_W, y, Ui.P);
                 y -= 5;
             }
             // 亮顶帽贴柱顶；峰值帽留在峰位慢慢落
-            Ui.P.setColor(withAlpha(0xCCFFFFFF, 0.78f * mA));
+            Ui.P.setColor(MusicTw.withAlpha(0xCCFFFFFF, 0.78f * mA));
             c.drawRect(x, bottom - 2.2f, x + BAR_W, bottom + 0.2f, Ui.P);
             float pk = VIZ_T + VIZ_H - VIZ_H * Math.max(0, Math.min(1, vizPeak[i]));
             if (bottom - pk > 6) {
-                Ui.P.setColor(withAlpha(0xB3FFFFFF, 0.30f * mA));
+                Ui.P.setColor(MusicTw.withAlpha(0xB3FFFFFF, 0.30f * mA));
                 c.drawRect(x, pk, x + BAR_W, pk + 1.6f, Ui.P);
             }
         }
@@ -982,7 +982,7 @@ public final class Music {
         boolean pause = d.mPlaying;
         if (pause != iconPause) {
             iconPause = pause;
-            btnTw[A_PLAY].play(now, 400, Tw.BACK, 2.5f);   // 换图标时弹一下，基线 back.out(2.5)
+            btnTw[A_PLAY].play(now, 400, MusicTw.BACK, 2.5f);   // 换图标时弹一下，基线 back.out(2.5)
         }
         int s2 = btnScale(c, A_PLAY, PLAY_CX, cy, now);
         Ui.shader(Ui.vshader(cy - 28, 56, 0xE6FFFFFF, 0xCCE4DEDE));
@@ -1034,7 +1034,7 @@ public final class Music {
 
     /** 基线按钮的 back.out 弹性：绕自身圆心缩放，静止时零成本。 */
     private int btnScale(Canvas c, int act, float cx, float cy, long now) {
-        Tw t = btnTw[act];
+        MusicTw t = btnTw[act];
         if (!t.busy()) return -1;
         float s = 0.82f + 0.18f * t.p(now);
         int sv = c.save();
@@ -1169,8 +1169,8 @@ public final class Music {
     private void drawProgress(Canvas c, Data d) {
         // 进度条通栏卡片底部：条贯穿全宽，时间小灰字挂在两端下方
         Ui.rr(c, PROG_L, PROG_T, PROG_L + PROG_W, PROG_T + PROG_H, PROG_H / 2, 0x2EFFFFFF);
-        Ui.txtL(c, fmtT(posCur), PROG_L, 437, 11, LYR_DIM, Ui.SANS);
-        Ui.txtR(c, fmtT(d.mDur), PROG_L + PROG_W, 437, 11, LYR_DIM, Ui.SANS);
+        Ui.txtL(c, MusicTw.fmtT(posCur), PROG_L, 437, 11, LYR_DIM, Ui.SANS);
+        Ui.txtR(c, MusicTw.fmtT(d.mDur), PROG_L + PROG_W, 437, 11, LYR_DIM, Ui.SANS);
         if (d.mDur <= 0) return;
         float p = (float) Math.max(0, Math.min(1, posCur / d.mDur));
         float w = PROG_W * p;
@@ -1186,82 +1186,5 @@ public final class Music {
         Ui.P.setShader(null);
         Ui.P.setColor(0xE6FFFFFF);
         c.drawCircle(hx, hy, 5.5f, Ui.P);
-    }
-
-    static String fmtT(double s) {
-        int v = (int) Math.max(0, Math.floor(s));
-        return (v / 60) + ":" + ((v % 60) < 10 ? "0" : "") + (v % 60);
-    }
-
-    private static int withAlpha(int color, float a) {
-        int al = (int) (((color >>> 24) & 0xFF) * a);
-        return (al << 24) | (color & 0xFFFFFF);
-    }
-
-    private static int mix(int from, int to, float q) {
-        if (q < 0) q = 0; else if (q > 1) q = 1;
-        int a0 = (from >>> 24) & 0xFF, r0 = (from >> 16) & 0xFF, g0 = (from >> 8) & 0xFF, b0 = from & 0xFF;
-        int a1 = (to >>> 24) & 0xFF, r1 = (to >> 16) & 0xFF, g1 = (to >> 8) & 0xFF, b1 = to & 0xFF;
-        return ((int) (a0 + (a1 - a0) * q) << 24) | ((int) (r0 + (r1 - r0) * q) << 16)
-                | ((int) (g0 + (g1 - g0) * q) << 8) | (int) (b0 + (b1 - b0) * q);
-    }
-
-    /**
-     * 时长对齐的补间：An 只有 cubic-bezier(.2,.8,.2,1)/800ms 一条曲线，
-     * 音乐页还要 .5s cubic-bezier(.22,.61,.36,1)、power3.out、back.out(s)，这里补齐。
-     * 一律按 now 与起点时间差算进度，帧率无关。
-     */
-    private static final class Tw {
-        static final int LYR = 0, QUART = 1, BACK = 2;
-        long t0;
-        int dur = 1;
-        int kind = LYR;
-        float amt;
-        boolean run;
-
-        /** @param at 起点时刻；晚于 now 即为交错延迟。 */
-        void play(long at, int durMs, int kind, float amt) {
-            t0 = at;
-            dur = Math.max(1, durMs);
-            this.kind = kind;
-            this.amt = amt;
-            run = true;
-        }
-
-        void snap() { run = false; }
-        boolean busy() { return run; }
-
-        /** @return 缓动后的 0~1（back.out 会短暂越过 1）。 */
-        float p(long now) {
-            if (!run) return 1f;
-            float q = (now - t0) / (float) dur;
-            if (q <= 0f) return 0f;
-            if (q >= 1f) { run = false; return 1f; }
-            switch (kind) {
-                case QUART: float u = 1 - q; return 1 - u * u * u * u;
-                case BACK: {
-                    float b = q - 1;
-                    return b * b * ((amt + 1) * b + amt) + 1;
-                }
-                default: return bez(q);
-            }
-        }
-
-        /** cubic-bezier(.22,.61,.36,1)：牛顿/二分混合解 x(t)=q 再取 y(t)。 */
-        private static float bez(float q) {
-            float lo = 0f, hi = 1f, t = q;
-            for (int i = 0; i < 12; i++) {
-                float x = cb(t, 0f, 0.22f, 0.36f, 1f);
-                if (Math.abs(x - q) < 1e-4f) break;
-                if (x < q) lo = t; else hi = t;
-                t = (lo + hi) * 0.5f;
-            }
-            return cb(t, 0f, 0.61f, 1f, 1f);
-        }
-
-        private static float cb(float t, float p0, float p1, float p2, float p3) {
-            float u = 1 - t;
-            return u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3;
-        }
     }
 }

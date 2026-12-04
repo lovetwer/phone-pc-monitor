@@ -18,6 +18,12 @@ public static class AppSettings
     public static double StandbyHold { get; private set; } = 15.0;
     public static string PowerToken { get; private set; } = "";
 
+    /// <summary>游戏历史保留天数（game_sessions.json 超期条目自动清理）。</summary>
+    public static int HistoryRetentionDays { get; private set; } = 90;
+
+    /// <summary>服务端下载/接收单个文件的大小上限 MB（海报下载等文件路径共用）。</summary>
+    public static double MaxFileMb { get; private set; } = 10.0;
+
     public static DateTime LoadedAt { get; private set; } = DateTime.MinValue;
     static DateTime _mtime = DateTime.MinValue;
 
@@ -36,7 +42,17 @@ public static class AppSettings
             }
             if (node.TryGetPropertyValue("power_token", out var t) && t is JsonValue tv)
             {
-                if (tv.TryGetValue<string>(out var s)) PowerToken = (s ?? "").Trim();
+                // 落盘可能是 DPAPI 密文（新）或明文（老）：Unprotect 两种都吃，
+                // 老明文在下一次 Save() 时自动迁移成密文。
+                if (tv.TryGetValue<string>(out var s)) PowerToken = SecretStore.Unprotect((s ?? "").Trim()).Trim();
+            }
+            if (node.TryGetPropertyValue("history_retention_days", out var rd) && rd is JsonValue rv)
+            {
+                if (rv.TryGetValue<int>(out var d)) HistoryRetentionDays = Math.Clamp(d, 1, 3650);
+            }
+            if (node.TryGetPropertyValue("max_file_mb", out var mf) && mf is JsonValue mv)
+            {
+                if (mv.TryGetValue<double>(out var mb) && !double.IsNaN(mb)) MaxFileMb = Math.Clamp(mb, 0.1, 1024);
             }
         }
         catch (Exception e) { Log.Warn("settings.json 读取失败: " + e.Message); }
@@ -51,7 +67,9 @@ public static class AppSettings
             var o = new JsonObject
             {
                 ["standby_hold"] = StandbyHold,
-                ["power_token"] = PowerToken,
+                ["power_token"] = SecretStore.Protect(PowerToken),
+                ["history_retention_days"] = HistoryRetentionDays,
+                ["max_file_mb"] = MaxFileMb,
             };
             var tmp = Paths.SettingsFile + ".tmp";
             File.WriteAllText(tmp, o.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
@@ -81,5 +99,7 @@ public static class AppSettings
     };
 
     public static void SetHold(double v) => StandbyHold = Math.Clamp(v, HoldMin, HoldMax);
+    public static void SetHistoryRetentionDays(int v) => HistoryRetentionDays = Math.Clamp(v, 1, 3650);
+    public static void SetMaxFileMb(double v) => MaxFileMb = Math.Clamp(v, 0.1, 1024);
     public static void SetPowerToken(string v) => PowerToken = (v ?? "").Trim();
 }

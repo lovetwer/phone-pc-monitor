@@ -28,7 +28,7 @@
     <EnableCompressionInSingleFile Condition="'$(RuntimeIdentifier)' != ''">false</EnableCompressionInSingleFile>
     <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>
     <!-- 发布产物目录必须排除，否则 out\web 会被当成内容再拷进 out\out\web（越滚越深） -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);out\**;bin\**;obj\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);out\**;bin\**;obj\**;tests\**</DefaultItemExcludes>
     <!--
       R2R 关掉：实测 264MB→195MB，常驻 WorkingSet 117MB→104MB，冷启动只多约 200ms。
       这台机器 12 核，JIT 成本可以忽略，内存和体积更值钱。
@@ -43,6 +43,7 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
     <PackageReference Include="NAudio" Version="2.2.1" />
     <PackageReference Include="Serilog" Version="4.0.2" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
     <PackageReference Include="Serilog.Sinks.File" Version="6.0.0" />
     <PackageReference Include="Serilog.Sinks.Console" Version="6.0.0" />
   </ItemGroup>
@@ -68,3 +69,4 @@
   </Target>
 
 </Project>
+

@@ -8,7 +8,7 @@ cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:-/c/Users/10292/AppData/Local/Android/Sdk}"
 BT="$SDK/build-tools/33.0.1"
 PLAT="$SDK/platforms/android-33/android.jar"
-JH="/c/Program Files/Java/jdk-17"
+JH="${MONITORX_JDK_HOME:-/c/Program Files/Java/jdk-17}"   # CI 可用环境变量覆盖
 JAVAC="$JH/bin/javac.exe"
 JAR="$JH/bin/jar.exe"
 KEYTOOL="$JH/bin/keytool.exe"
