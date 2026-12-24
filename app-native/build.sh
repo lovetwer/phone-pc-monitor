@@ -57,6 +57,10 @@ echo "[5/6] aapt add + zipalign"
 mkdir -p $OUT/dex/assets/pet/sheet
 cp assets/pet/sheet/*.png $OUT/dex/assets/pet/sheet/
 ( cd $OUT/dex && "$BT/aapt" add ../base.apk assets/pet/sheet/*.png > /dev/null )
+# 真 3D 宠物 GLB 资产（OpenGL ES 2.0 运行时直接读取，零原生库）
+mkdir -p $OUT/dex/assets/pet/glb
+cp assets/pet/glb/*.glb $OUT/dex/assets/pet/glb/
+( cd $OUT/dex && "$BT/aapt" add ../base.apk assets/pet/glb/*.glb > /dev/null )
 mv $OUT/base.apk $OUT/unsigned.apk
 "$BT/zipalign.exe" -f 4 $OUT/unsigned.apk $OUT/aligned.apk
 

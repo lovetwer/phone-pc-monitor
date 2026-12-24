@@ -274,7 +274,7 @@ public final class Panel {
             c.translate(-bx, -by);
         }
         if (chrome == null || bakeTheme != Ui.themeVer || bakeCores != d.coresN || bakeDisks != d.disksN
-                || bakeOld != oldBit())
+                || bakeOld != oldBit() || bakePx != Ui.pxScale)
             bakeChrome(d);
         if (chrome != null) {
             int s = c.save();
@@ -349,6 +349,7 @@ public final class Panel {
 
     // 铬层重烘条件：主题变了，或核心/磁盘数量变了，或低功耗档切了（曲线是逐帧画的，不进铬层）
     private int bakeTheme = -1, bakeCores = -1, bakeDisks = -1, bakeOld = -1;
+    private float bakePx = -1f;
 
     private final PanelAnim.RollNum cpuRoll = new PanelAnim.RollNum(), gpuRoll = new PanelAnim.RollNum();
     private static final String[] DIGITS = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
@@ -367,6 +368,7 @@ public final class Panel {
             bc.scale(px, px);
             paintChrome(bc, d);
             chrome = b;
+            bakePx = px;
             bakeTheme = Ui.themeVer;
             bakeCores = d.coresN;
             bakeDisks = d.disksN;

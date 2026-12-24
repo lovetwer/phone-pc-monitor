@@ -56,8 +56,8 @@ final class PetSheet {
         }
     }
 
-    /** 在舞台脚底中心画当前帧；tilt 为音乐摇摆等附加倾角（度）。返回 false 表示素材缺失，交给矢量回退。 */
-    boolean draw(Canvas c, int type, String act, long now, float footX, float footY, float tilt) {
+    /** 在舞台脚底中心画当前帧；tilt 为音乐摇摆等附加倾角（度），scale 为等级成长体型（以脚底为锚点放大）。 */
+    boolean draw(Canvas c, int type, String act, long now, float footX, float footY, float tilt, float scale) {
         if (ctx == null || type < 0 || type > 2 || act == null) return false;
         String key = PREFIX[type] + "-" + act;
         Bitmap b = cache.get(key);
@@ -74,6 +74,7 @@ final class PetSheet {
         dst.set(left - footX, top - footY, left - footX + DST, top - footY + DST);
         int save = c.save();
         c.translate(footX, footY);
+        if (scale != 1f) c.scale(scale, scale);
         if (tilt != 0) c.rotate(tilt, 0, -20);
         c.drawBitmap(b, src, dst, null);
         c.restoreToCount(save);

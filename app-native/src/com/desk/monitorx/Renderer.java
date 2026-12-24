@@ -55,6 +55,10 @@ public final class Renderer {
     public boolean offlinePill = false;
     /** 待机页被点了一下：6s 内先看面板，别让 pick() 立刻把人按回时钟。 */
     private long wakeUntil = 0;
+    /** 下一帧先把整屏底色刷满（主题切换 / 回到前台 / 焦点恢复），把可能的旧帧残留一次盖掉。 */
+    private boolean clearNext = false;
+
+    public void requestFullClear() { clearNext = true; }
 
     public void wake() { wakeUntil = System.currentTimeMillis() + 6000; }
 
@@ -82,15 +86,21 @@ public final class Renderer {
             lastThemeCheck = now;
             themeInit = true;
             boolean wantDark = Ui.autoDark();
-            if (wantDark != Ui.dark || Ui.background() == null) Ui.setTheme(wantDark);
+            if (wantDark != Ui.dark || Ui.background() == null) {
+                Ui.setTheme(wantDark);
+                clearNext = true;
+            }
         }
 
         pick(now);
         if (data.rxVer != alertVer) { alertVer = data.rxVer; alertCheck(now); }
         offlineCheck(now);
         panel.sample(data, now);      // 历史推进与页面无关，见 Panel.sample
-        // 面板页的铬层位图已经铺满整个舞台，再 drawColor 就是每帧多刷一遍 2M 像素
-        if (screen != PANEL || ox > 0.5f || oy > 0.5f) {
+        // 面板页的铬层位图已经铺满整个舞台，再 drawColor 就是每帧多刷一遍 2M 像素；
+        // 只在切页 / 有黑边 / 刚切主题或回到前台后的第一帧刷一次整屏底色
+        boolean full = clearNext;
+        clearNext = false;
+        if (full || screen != PANEL || ox > 0.5f || oy > 0.5f) {
             c.drawColor(Ui.dark ? 0xFF0B0F0D : 0xFFF5F5F3);
         }
 

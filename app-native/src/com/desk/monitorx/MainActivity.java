@@ -14,6 +14,7 @@ import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 
 /**
@@ -31,6 +32,9 @@ import android.widget.Toast;
 public class MainActivity extends Activity implements Net.Sink {
 
     private Stage stage;
+    private FrameLayout root;
+    private Pet3D.View pet3d;
+    private boolean pet3dShown = false;
     private final Data data = new Data();
     private Renderer r;
     private Discovery disc;
@@ -80,10 +84,16 @@ public class MainActivity extends Activity implements Net.Sink {
             if (it.getIntExtra("ws", 0) > 0) c.wsPort = it.getIntExtra("ws", 8124);
             c.save();
         }
+        if (it != null && it.hasExtra("pet3d")) {
+            Cfg.get().pet3d = it.getBooleanExtra("pet3d", true);
+            Cfg.get().save();
+        }
         Ui.init();
         r = new Renderer(data, this::forceDraw);
         r.init(this);                                    // 震动器（报警要震，见 Renderer.buzz）
         r.panel.pet.init(this);                          // 宠物养成存档（等级/心情/饱食/形态）
+        if (it != null && it.hasExtra("petType")) r.panel.pet.selectPet(it.getIntExtra("petType", 0));
+        if (it != null && it.hasExtra("dbgAct")) Pet3D.View.DBG_ACT = it.getStringExtra("dbgAct");
 
         // 副屏常驻三件套：常亮 + 开机自启时点亮屏幕 + 锁屏上直接显示
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -92,7 +102,13 @@ public class MainActivity extends Activity implements Net.Sink {
         immersive();
 
         stage = new Stage(this);
-        setContentView(stage);
+        root = new FrameLayout(this);
+        root.addView(stage, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        pet3d = new Pet3D.View(this);
+        pet3d.setVisibility(View.GONE);
+        root.addView(pet3d, new FrameLayout.LayoutParams(1, 1));
+        setContentView(root);
 
         // 没配过服务器 → 先去配对页
         if (!Cfg.get().hasServer()) {
@@ -122,7 +138,11 @@ public class MainActivity extends Activity implements Net.Sink {
     @Override
     public void onWindowFocusChanged(boolean has) {
         super.onWindowFocusChanged(has);
-        if (has) immersive();
+        if (has) {
+            immersive();
+            r.requestFullClear();
+            forceDraw();
+        }
     }
 
     @Override
@@ -135,6 +155,11 @@ public class MainActivity extends Activity implements Net.Sink {
             startDiscovery();
         }
         running = true;
+        if (pet3d != null) {
+            pet3d.resumeGL();
+            syncStageSize();
+        }
+        r.requestFullClear();
         forceDraw();
     }
 
@@ -145,6 +170,11 @@ public class MainActivity extends Activity implements Net.Sink {
         running = false;
         mh.removeCallbacks(ticker);
         tickerQueued = false;
+        if (pet3d != null) {
+            pet3dShown = false;
+            pet3d.setVisibility(View.GONE);
+            pet3d.pauseGL();
+        }
     }
 
     @Override
@@ -162,6 +192,7 @@ public class MainActivity extends Activity implements Net.Sink {
         super.onDestroy();
         stopDiscovery();
         Net.get().clearSink(this);
+        if (pet3d != null) pet3d.shutdown();
     }
 
     // ══ UDP 发现常驻：换网/PC 换 IP 自动重发现 ═══════════
@@ -236,6 +267,45 @@ public class MainActivity extends Activity implements Net.Sink {
         else mh.post(ticker);
     }
 
+    private int laidW = -1, laidH = -1;
+
+    /**
+     * 舞台尺寸自检：Renderer 的 scale / ox / oy 与 Ui.pxScale 只在 onSizeChanged 里更新。
+     * 万一某次尺寸变化没走到 onSizeChanged（或被系统小窗/过渡改过尺寸），在真正画之前再对一次，
+     * 保证永远不会用旧的 scale（最坏是默认 1.0 = 半个屏幕大的面板）往画布上画。
+     */
+    private void syncStageSize() {
+        Stage s = stage;
+        if (s == null) return;
+        int w = s.getWidth(), h = s.getHeight();
+        if (w <= 0 || h <= 0) return;
+        if (w == laidW && h == laidH) return;
+        laidW = w; laidH = h;
+        r.layout(w, h);
+        layoutPet3D(w, h);
+    }
+
+    private void layoutPet3D(int w, int h) {
+        if (pet3d == null || w <= 0 || h <= 0) return;
+        float sc = Math.min(w / Ui.W, h / Ui.H);
+        float ox = (w - Ui.W * sc) / 2f, oy = (h - Ui.H * sc) / 2f;
+        pet3d.layoutIn(ox, oy, sc);
+    }
+
+    /** 把 Pet.draw 算好的动作同步给透明 3D 层；非面板页或 3D 未就绪时隐藏。 */
+    private void syncPet3D() {
+        if (pet3d == null) return;
+        Pet p = r.panel.pet;
+        boolean want = running && Cfg.get().pet3d && p.use3DActive
+                && r.screen == Renderer.PANEL && !Procs.busy() && !Mirror.busy();
+        if (want != pet3dShown) {
+            pet3dShown = want;
+            pet3d.setVisibility(want ? View.VISIBLE : View.GONE);
+            if (want) pet3d.resumeGL(); else pet3d.pauseGL();
+        }
+        if (want) pet3d.update(p.type, p.act3D, p.tilt3D, p.grow3D);
+    }
+
     private final class Stage extends View {
         Stage(Context c) {
             super(c);
@@ -245,12 +315,15 @@ public class MainActivity extends Activity implements Net.Sink {
 
         @Override
         protected void onSizeChanged(int w, int h, int ow, int oh) {
+            laidW = w; laidH = h;
             r.layout(w, h);
+            layoutPet3D(w, h);
         }
 
         @Override
         protected void onDraw(Canvas c) {
             if (!running) return;
+            syncStageSize();
             long now = System.currentTimeMillis();
             // 面板静止跳帧：数据版本没变、屏幕没切、没有补间在跑 → 这一秒不重录显示列表。
             // 但断流时必须继续画：待机切换和掉线报警都在 frame() 里判，跳帧会让画面卡
@@ -265,6 +338,7 @@ public class MainActivity extends Activity implements Net.Sink {
                     && !Mirror.busy()
                     && !r.panel.animBusy();
             if (panelIdle) {
+                syncPet3D();
                 afterFrame(false, now);
                 return;
             }
@@ -296,6 +370,7 @@ public class MainActivity extends Activity implements Net.Sink {
                 }
                 return;
             }
+            syncPet3D();
             drawnVer = data.rxVer;
             drawnScreen = r.screen;
             mustDraw = false;
@@ -578,6 +653,7 @@ public class MainActivity extends Activity implements Net.Sink {
         boolean want = Ui.autoDark();
         // setTheme 真正翻了才 themeVer++，Panel 的铬层重烘条件就是它，这里不用另外打招呼
         if (want != Ui.dark || Ui.background() == null) Ui.setTheme(want);
+        r.requestFullClear();
         forceDraw();
     }
 
