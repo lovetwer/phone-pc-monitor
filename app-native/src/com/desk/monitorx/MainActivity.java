@@ -149,6 +149,11 @@ public class MainActivity extends Activity implements Net.Sink {
 
     @Override
     public void onBackPressed() {
+        // 副屏是常驻监控：在子页/浮层上按系统返回先回主面板，不直接杀掉整个 App
+        if (Procs.busy()) { Procs.close(); forceDraw(); return; }
+        if (Mirror.busy()) { Mirror.close(); forceDraw(); return; }
+        if (r.screen == Renderer.MUSIC) { r.exitMusic(); forceDraw(); return; }
+        if (r.screen == Renderer.GAME) { r.exitGame(); forceDraw(); return; }
         super.onBackPressed();
     }
 

@@ -36,6 +36,7 @@ public final class Pet {
     public static final String[] PET_NAMES = {"小团子", "奶团猫", "小机友"};
 
     private SharedPreferences sp;
+    private final PetSheet sheet = new PetSheet();
     public int type = 0, level = 1, xp = 0;
     public float mood = 90f;
 
@@ -73,6 +74,7 @@ public final class Pet {
     public void init(Context ctx) {
         if (sp != null) return;
         sp = ctx.getApplicationContext().getSharedPreferences("monitorx_pet", Context.MODE_PRIVATE);
+        sheet.init(ctx);
         type = clamp(sp.getInt("type", 0), 0, 2);
         level = Math.max(1, sp.getInt("lv", 1));
         xp = Math.max(0, sp.getInt("xp", 0));
@@ -137,6 +139,21 @@ public final class Pet {
         boolean pcIdle = d.cpu < 12 && (!Double.isNaN(d.gpuLoad) ? d.gpuLoad < 15 : true) && !d.mPlaying;
         if (now >= wakeUntil && (night || (pcIdle && now - idleSince > 5 * 60 * 1000))) return 1;
         return 0;
+    }
+
+    /** 按当前状态选精灵图动作；素材自带呼吸/蹦跳/道具，不再叠加矢量动画。 */
+    private String sheetAction(Data d, long now, int mode) {
+        if (now - feedAt < 2000) return "feed";
+        if (now < playUntil || now < levelUpUntil || now - switchAt < 1600) return "jump";
+        if (now - mailOpenFxAt < 2400) return "open";
+        if (now - lastPatAt < 2000) return "pat";
+        if (mode == 6) return "mail";
+        if (mode == 5) return now < readingUntil ? "open" : "idle";
+        if (mode == 3) return "hot";
+        if (mode == 2) return "jump";
+        if (mode == 1) return "sleep";
+        if (now < coolUntil) return "wave";
+        return "idle";
     }
 
     // ══ 互动动作（由电脑端指令或来信触发，副屏无需手动点按）══
@@ -496,18 +513,24 @@ public final class Pet {
         fP.setStyle(Paint.Style.FILL); fP.setColor(Ui.dark ? 0x40101512 : 0x22141E18);
         c.drawOval(STAGE_CX - 26 * shScale, RUG_CY - 4, STAGE_CX + 26 * shScale, RUG_CY + 4, fP);
 
-        // 画宠物本体
-        int save = c.save();
-        c.translate(STAGE_CX, GROUND_Y + jy);
-        c.rotate(tilt, 0, -20);
-        c.scale(sx, sy);
-
-        if (type == 0) drawSlime(c, d, now, mode);
-        else if (type == 1) drawCat(c, d, now, mode);
-        else drawRobot(c, d, now, mode);
-
-        drawProps(c, d, now, mode);
-        c.restoreToCount(save);
+        // 画宠物本体：优先透明底动作精灵图（API 23 兼容），缺素材时回退矢量手绘
+        String act = sheetAction(d, now, mode);
+        // 精灵图自带 mail/jump/open 的蹦跳，避免与 jy 叠加成双重跳
+        float bodyJy = (act.equals("mail") || act.equals("jump") || act.equals("open")) ? 0f : jy * 0.5f;
+        if (!sheet.draw(c, type, act, now, STAGE_CX, GROUND_Y + bodyJy, tilt)) {
+            int save = c.save();
+            c.translate(STAGE_CX, GROUND_Y + jy);
+            c.rotate(tilt, 0, -20);
+            c.scale(sx, sy);
+            if (type == 0) drawSlime(c, d, now, mode);
+            else if (type == 1) drawCat(c, d, now, mode);
+            else drawRobot(c, d, now, mode);
+            drawProps(c, d, now, mode);
+            c.restoreToCount(save);
+        } else {
+            // 精灵图已自带信封/鱼干/扇子/汗滴/爱心/Zzz；只补它没做的毛线球（陪玩）
+            if (now < playUntil) drawYarnBall(c, now);
+        }
 
         // ── 特效粒子（心 / 星 / 汗滴 / 音符 / 变身云）──
         for (int i = fx.size() - 1; i >= 0; i--) {
@@ -519,8 +542,8 @@ public final class Pet {
             fP.setShader(null); fP.setStyle(Paint.Style.FILL);
             sP.setShader(null); sP.setStyle(Paint.Style.STROKE);
             int alpha = (int) (255 * (1f - p));
-            if (f.kind == 0) {          // 爱心
-                drawHeart(c, px, py, f.sz, (f.col & 0xFFFFFF) | (alpha << 24));
+            if (f.kind == 0) {          // 爱心（精灵图已自带爱心，避免重复糊一层）
+                if (!sheet.ready()) drawHeart(c, px, py, f.sz, (f.col & 0xFFFFFF) | (alpha << 24));
             } else if (f.kind == 1) {   // 信封小图标
                 fP.setColor(0xFFFFFFFF); fP.setAlpha(alpha);
                 c.drawRect(px - 6, py - 4, px + 6, py + 4, fP);
@@ -962,6 +985,20 @@ public final class Pet {
             }
             fP.setAlpha(255);
         }
+    }
+
+    /** 陪玩毛线球（精灵图没有 play 动作，在地毯右侧单独弹跳）。 */
+    private void drawYarnBall(Canvas c, long now) {
+        float u = ((now % 900) / 900f);
+        float bx = STAGE_CX + 46 + (float) Math.sin(u * Math.PI * 2) * 10;
+        float by = GROUND_Y - 4 - (float) Math.abs(Math.sin(u * Math.PI)) * 22;
+        fP.setShader(null); fP.setStyle(Paint.Style.FILL); fP.setColor(0xFFFF9EB5);
+        c.drawCircle(bx, by, 9, fP);
+        sP.setStyle(Paint.Style.STROKE); sP.setColor(0xFFE46B8A); sP.setStrokeWidth(1.4f);
+        c.drawLine(bx - 6, by - 4, bx + 6, by + 4, sP);
+        c.drawLine(bx - 7, by + 1, bx + 4, by + 7, sP);
+        c.drawLine(bx - 2, by - 8, bx + 8, by - 2, sP);
+        sP.setStyle(Paint.Style.FILL);
     }
 
     // ── 矢量小爱心与小星星 ──

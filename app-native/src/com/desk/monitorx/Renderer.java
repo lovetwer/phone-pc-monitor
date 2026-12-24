@@ -34,6 +34,7 @@ public final class Renderer {
 
     // ── 音乐/游戏状态机：自动进页 + 用户主动返回后的锁（替代旧悬浮窗态）──
     private boolean muSeen = false;
+    private boolean muBootDone = false;   // 首包已判定：冷启动若电脑已在放歌，先落主面板不弹音乐页
     private boolean muHidden = false;
     private long muPausedAt = 0;
     private boolean muDismissed = false;
@@ -191,27 +192,22 @@ public final class Renderer {
         gameDismissed = false;
 
         boolean hasMusic = data.mHas && data.mTitle != null && !data.mTitle.isEmpty();
-        boolean muFirst = !muSeen;
+        boolean muFirst = !muBootDone;
+        muBootDone = true;
         if (hasMusic) muSeen = true;
 
         if (hasMusic) {
-            if (muDismissed) {
-                // 换歌，或这一首停过之后再播 → 解锁，恢复自动进页
-                if (!data.mTitle.equals(muDismissTitle)) {
-                    muDismissed = false;
-                    muStopped = false;
-                } else if (!data.mPlaying && !data.mHold) {
-                    muStopped = true;
-                } else if (muStopped) {
-                    muDismissed = false;
-                    muStopped = false;
-                } else {
-                    screen = PANEL;
-                    return;
-                }
+            if (muFirst) {
+                // 冷启动时电脑本来就在放歌：落在主面板（宠物小剧场），锁定到用户主动打开音乐页为止
+                muDismissed = true;
+                muHidden = true;
+                muPausedAt = 0;
+                screen = PANEL;
+                return;
             }
-            if (muFirst && !data.mPlaying && !data.mHold) {
-                // 冷启动 SMTC 还报着上一首：不能先闪一下音乐页
+            if (muDismissed) {
+                // 用户手动退回首页后一直保持锁定：换歌、暂停再播都不再自动弹进音乐页。
+                // 只有主动点左下角音乐卡片（openMusic）才重新展开。
                 muHidden = true;
                 muPausedAt = 0;
                 screen = PANEL;
@@ -236,12 +232,13 @@ public final class Renderer {
             return;
         }
 
-        muDismissed = false;
         muStopped = false;
-        // 停留模式：歌停了/会话没了，画面冻在最后一首（Data 保留旧字段）
+        // 注意：muDismissed 不在这里清零！切歌间隙 SMTC 会话可能短暂消失（mHas=false），
+        // 如果在这里解锁，下一首一开始又会自动弹进音乐页。muDismissed 只由 openMusic() 解除。
+        // 停留模式：歌停了/会话没了，画面冻在最后一首（Data 保留旧字段）；已手动退出时绝不拉回。
         if (Cfg.get().stay && muSeen && !muHidden) { screen = MUSIC; return; }
         screen = PANEL;
-        muHidden = false;
+        if (!muDismissed) muHidden = false;
         muPausedAt = 0;
     }
 
