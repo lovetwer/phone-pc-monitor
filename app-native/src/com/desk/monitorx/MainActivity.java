@@ -53,6 +53,7 @@ public class MainActivity extends Activity implements Net.Sink {
     private float lx = 0, ly = 0;      // 最近一次按下点的逻辑坐标
     private long downAt = 0;
     private boolean longFired = false;
+    private boolean petTouchActive = false;   // 按下点落在右下角宠物剧场内：整段手势归宠物，不触发长按/滑动
 
     // 静止跳帧：面板页数据没变、没有补间在跑时不重画
     private long drawnVer = -1;
@@ -80,11 +81,9 @@ public class MainActivity extends Activity implements Net.Sink {
             c.save();
         }
         Ui.init();
-        r = new Renderer(data);
+        r = new Renderer(data, this::forceDraw);
         r.init(this);                                    // 震动器（报警要震，见 Renderer.buzz）
-        Cfg cf = Cfg.get();
-        r.disc.setPos(cf.fdX, cf.fdY);                   // 悬浮件落点：基线 fdPos()/fgPos() 的 ppm-fd/ppm-fg
-        r.pad.setPos(cf.fgX, cf.fgY);
+        r.panel.pet.init(this);                          // 宠物养成存档（等级/心情/饱食/形态）
 
         // 副屏常驻三件套：常亮 + 开机自启时点亮屏幕 + 锁屏上直接显示
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -157,7 +156,7 @@ public class MainActivity extends Activity implements Net.Sink {
     protected void onDestroy() {
         super.onDestroy();
         stopDiscovery();
-        Net.get().setSink(null);
+        Net.get().clearSink(this);
     }
 
     // ══ UDP 发现常驻：换网/PC 换 IP 自动重发现 ═══════════
@@ -256,7 +255,6 @@ public class MainActivity extends Activity implements Net.Sink {
                     && drawnScreen == Renderer.PANEL
                     && data.rxVer == drawnVer
                     && !data.stale(now, 4000)
-                    && !r.disc.shown() && !r.pad.shown()
                     && !r.alertOn
                     && !Procs.busy()
                     && !Mirror.busy()
@@ -313,17 +311,14 @@ public class MainActivity extends Activity implements Net.Sink {
     }
 
     // ══ 触摸 ═══════════════════════════════════════════
-    // 三类手势，优先级从高到低：悬浮件拖动 > 页面左滑退场 > 轻点。
-    // 悬浮件必须最先吃事件：基线 #fdisc/#fgpad 是 z-index 850，盖在页面之上。
+    // 三类手势，优先级从高到低：上滑任务管理器 > 页面左滑退场/镜像 > 轻点。
     private float gsx = 0, gsy = 0;          // 手势起点（舞台坐标）
     private long gsAt = 0;
-    private Object dragTarget = null;        // FloatDisc / FloatPad
     private long lastClockTap = 0;
 
     private final Runnable longPress = () -> {
         if (!longFired && SystemClock.uptimeMillis() - downAt >= 690) {
             longFired = true;
-            dragTarget = null;
             openSettings();
         }
     };
@@ -354,29 +349,34 @@ public class MainActivity extends Activity implements Net.Sink {
                 lx = x; ly = y; gsx = x; gsy = y;
                 downAt = SystemClock.uptimeMillis(); gsAt = downAt;
                 longFired = false;
-                dragTarget = null;
-                if (r.disc.shown() && r.disc.hitTest(x, y)) dragTarget = r.disc;
-                else if (r.pad.shown() && r.pad.hitTest(x, y)) { dragTarget = r.pad; r.pad.dragBegin(x, y); }
+                if (r.screen == Renderer.PANEL && r.panel.pet.hitArea(x, y)) {
+                    petTouchActive = true;
+                    return true;               // 宠物区不投递长按（避免摸宠物弹出设置页）
+                }
+                petTouchActive = false;
                 // 长按 700ms → 设置
                 mh.postDelayed(longPress, 720);
                 return true;
 
             case MotionEvent.ACTION_MOVE:
+                if (petTouchActive) return true;
                 // 手指一动就不算长按（不然慢慢下划会误触设置页）
                 if (Math.abs(x - gsx) > 24 || Math.abs(y - gsy) > 24) mh.removeCallbacks(longPress);
-                if (dragTarget == r.disc) {
-                    r.disc.dragTo(x, y);
-                    forceDraw();
-                } else if (dragTarget == r.pad) {
-                    r.pad.dragTo(x, y);
-                    forceDraw();
-                }
                 return true;
 
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
                 mh.removeCallbacks(longPress);
-                if (dragTarget != null) { releaseFloat(); return true; }
+                if (petTouchActive) {
+                    petTouchActive = false;
+                    if (e.getActionMasked() == MotionEvent.ACTION_UP && !longFired
+                            && SystemClock.uptimeMillis() - downAt <= 900
+                            && Math.abs(x - gsx) < 24 && Math.abs(y - gsy) < 24) {
+                        r.panel.pet.tapBody(data);
+                        forceDraw();
+                    }
+                    return true;
+                }
                 if (longFired) return true;
                 if (swipeProcs(x, y)) return true;
                 if (swipeOut(x, y)) return true;
@@ -390,21 +390,6 @@ public class MainActivity extends Activity implements Net.Sink {
         }
     }
 
-    /** 松手：拖过就落盘（localStorage ppm-fd/ppm-fg 的对位），没拖过就是轻点展开。 */
-    private void releaseFloat() {
-        Object t = dragTarget;
-        dragTarget = null;
-        if (t == r.disc) {
-            boolean moved = r.disc.posDirty();
-            r.disc.commitPos();
-            if (!moved) r.openMusic();
-        } else if (t == r.pad) {
-            if (r.pad.dragEnd()) Cfg.get().padPos(r.pad.posX(), r.pad.posY());
-            else r.openGame();
-        }
-        forceDraw();
-    }
-
     /** 基线退出手势：dx < -60、|dx| >= |dy|*1.5、时长 <= 1200ms，且起点不在控制键上。 */
     private boolean swipeOut(float x, float y) {
         if (r.screen != Renderer.MUSIC && r.screen != Renderer.GAME) return false;
@@ -413,9 +398,9 @@ public class MainActivity extends Activity implements Net.Sink {
         if (dx > -60 || Math.abs(dx) < Math.abs(dy) * 1.5f) return false;
         if (r.screen == Renderer.MUSIC) {
             if (r.music.hit(gsx, gsy) != 0) return false;      // 控制键/设置键区域不认滑动
-            r.exitMusicToFloat();
+            r.exitMusic();
         } else {
-            r.exitGameToFloat();
+            r.exitGame();
         }
         forceDraw();
         return true;
@@ -462,7 +447,7 @@ public class MainActivity extends Activity implements Net.Sink {
                 try {
                     if (Mirror.viewMode()) {
                         final long h = Mirror.viewH();
-                        Net.httpJpegStream("/api/winstream?h=" + h + "&w=960", 8000, b -> {
+                        Net.httpJpegStream("/api/winstream?h=" + h + "&w=1440", 4000, b -> {
                             // 切了窗口/退回列表就叫停，让外层循环换路
                             if (!Mirror.busy() || !Mirror.viewMode() || Mirror.viewH() != h) return false;
                             Mirror.setFrame(b);
@@ -521,22 +506,27 @@ public class MainActivity extends Activity implements Net.Sink {
             case Renderer.MUSIC: {
                 int a = r.music.hit(x, y);
                 if (a == Music.A_DISC) {
-                    // 基线：只在「停留」模式下点唱片才收成悬浮窗，自动模式交给左滑
-                    if (r.musicDiscTap()) forceDraw();
+                    // 只在「停留」模式下点唱片回面板，自动模式交给左滑
+                    if (Cfg.get().stay) { r.exitMusic(); forceDraw(); }
                     return;
                 }
                 if (a != 0) { musicAction(a); return; }
                 break;
             }
             case Renderer.GAME: {
-                // 游戏页唯一可点的是「游戏模式」徽标（等效基线左滑）
-                if (r.game.hit(x, y) == Game.A_COLLAPSE) { r.exitGameToFloat(); forceDraw(); }
+                // 游戏页唯一可点的是「游戏模式」徽标（等效左滑回面板）
+                if (r.game.hit(x, y) == Game.A_COLLAPSE) { r.exitGame(); forceDraw(); }
                 return;
             }
             case Renderer.PANEL: {
                 int b = r.panel.hit(x, y);
                 if (b == Panel.A_GEAR) { openSettings(); return; }
                 if (b == Panel.A_CLOCK) { tapClock(); return; }
+                if (b == Panel.A_MUSIC_CARD) { r.openMusic(); forceDraw(); return; }
+                if (b == Panel.A_GAME_CARD) { r.openGame(); forceDraw(); return; }
+                if (b == Panel.A_IDLE_PLAY) { r.panel.requestIdlePlay(data); forceDraw(); return; }
+                if (b == Panel.A_IDLE_PROCS) { Procs.open(); startProcFetch(); forceDraw(); return; }
+                if (b == Panel.A_IDLE_MIRROR) { Mirror.open(); startMirrorFetch(); forceDraw(); return; }
                 break;
             }
             case Renderer.STANDBY:

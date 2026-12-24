@@ -78,9 +78,21 @@ public final class Game {
             for (An a : cellAn) a.snap(0);
             for (An a : lvAn) a.snap(0);
         }
-        if (!exe.isEmpty() && !wallDone && now - wallAt >= 1000) {
-            wallAt = now;                                  // 基线每包重试一次，成功/404 后本局不再发
+        // 壁纸允许周期性重拉：服务端换了搜图源、抓到更准的图之后，手机不用重装也能跟上
+        long gap = wallDone ? 30000 : 1000;
+        if (!exe.isEmpty() && now - wallAt >= gap) {
+            wallAt = now;
             fetchWall(exe);
+        }
+        tickHist(d, now);
+    }
+
+    /** 面板页也推进帧率历史，让左下角游戏卡的波浪图跟游戏页是同一条曲线。 */
+    public void tickHist(Data d, long now) {
+        String exe = d.gameExe == null ? "" : d.gameExe;
+        if (exe.isEmpty()) {                 // 不在游戏里：清掉上一局曲线，回面板不残留
+            if (histN > 0) clearHist();
+            return;
         }
         if (d.rxVer != pktVer) {
             pktVer = d.rxVer;
@@ -88,6 +100,14 @@ public final class Game {
             pushHist(d.hasFps ? (float) d.fps : Float.NaN);  // 缺测也占一格，波浪在那里断口
         }
         histShift = histAt == 0 ? 0 : Math.min(1f, (now - histAt) / 1000f);
+    }
+
+    /** 拷贝最近 60 秒帧率历史与亚秒平移量（供左下角游戏卡波浪图绘制）。 */
+    public int histCopy(float[] dst, float[] shiftOut) {
+        int n = histN < dst.length ? histN : dst.length;
+        for (int i = 0; i < n; i++) dst[i] = hist[i];
+        if (shiftOut.length > 0) shiftOut[0] = histShift;
+        return n;
     }
 
     private void clearHist() {

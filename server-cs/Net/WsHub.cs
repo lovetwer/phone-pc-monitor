@@ -36,7 +36,8 @@ public sealed class WsHub
         var buf = new byte[1024];
         try
         {
-            // 客户端只接收不发送；读循环的唯一作用是及时感知断开 + 回应 pong
+            // 客户端只接收不发送；读循环的唯一作用是及时感知断开
+            //（ping/pong 由框架内部处理，Pong 不会从这里返回）
             while (socket.State == WebSocketState.Open)
             {
                 var r = await socket.ReceiveAsync(new ArraySegment<byte>(buf), CancellationToken.None);
@@ -68,23 +69,40 @@ public sealed class WsHub
         foreach (var kv in _clients)
         {
             var c = kv.Value;
-            if (c.Socket.State != WebSocketState.Open) { _clients.TryRemove(kv.Key, out _); continue; }
+            if (c.Socket.State != WebSocketState.Open)
+            {
+                Drop(kv.Key, c, "推送前状态非 Open: " + c.Socket.State);
+                continue;
+            }
+            // 单次发送最多 5s：慢客户端/半开连接不能永久占住 SendGate 把两条推送循环都拖死。
+            // 失败必须 Abort 底层连接：否则只从 _clients 移除会让 HandleAsync 一直挂在 ReceiveAsync 上
+            // （Pong 不会唤醒它），而 Kestrel 20s keepalive 又会让手机 SoTimeout 永不触发，形成僵尸连接。
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
             try
             {
-                await c.SendGate.WaitAsync(ct);
+                await c.SendGate.WaitAsync(timeoutCts.Token);
                 try
                 {
                     if (c.Socket.State == WebSocketState.Open)
-                        await c.Socket.SendAsync(seg, WebSocketMessageType.Text, true, ct);
+                        await c.Socket.SendAsync(seg, WebSocketMessageType.Text, true, timeoutCts.Token);
                 }
                 finally { c.SendGate.Release(); }
             }
-            catch
+            catch (Exception e)
             {
-                _clients.TryRemove(kv.Key, out _);
-                try { c.Socket.Dispose(); } catch { }
+                Drop(kv.Key, c, e.GetType().Name + ": " + e.Message);
             }
         }
+    }
+
+    void Drop(long id, Client c, string reason)
+    {
+        bool removed = _clients.TryRemove(id, out _);
+        try { c.Socket.Abort(); } catch { }
+        try { c.Socket.Dispose(); } catch { }
+        if (removed)
+            Log.Warn($"WS 客户端 #{id} 推送通道关闭并断开连接（{reason}），共剩 {_clients.Count}");
     }
 
     public void StartPush(int wsPort)
@@ -124,7 +142,9 @@ public sealed class WsHub
                                 if (i > 0) sb.Append(',');
                                 sb.Append(sp[i]);
                             }
-                            sb.Append("]}");
+                            sb.Append("],\"mic_lvl\":");
+                            sb.Append((int)Math.Round(Audio.MicThrough.Level));
+                            sb.Append('}');
                             Src.Spec = State.Now();
                             await BroadcastAsync(sb.ToString(), CancellationToken.None);
                         }

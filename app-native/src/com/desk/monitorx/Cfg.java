@@ -10,7 +10,7 @@ import android.content.SharedPreferences;
  * 只能靠局域网 UDP 发现 + 手动输入兜底，这里就是那份持久化。
  *
  * 字段与旧版 localStorage 一一对应：ppm-set（kar/lead/stay/alarm/music_auto/theme）、
- * ppm-old、ppm-ptok、ppm-fd、ppm-fg、almute。
+ * ppm-old、ppm-ptok、almute。
  */
 public final class Cfg {
     private static final String SP = "monitorx";
@@ -34,9 +34,7 @@ public final class Cfg {
     public String powerToken = "";    // 电源口令，只存本机
     public double standbyHold = 15;   // 服务端 hold 秒数的本机镜像（3..60）
     public String weatherCity = "";   // 天气城市（服务端 weather_city 的本机镜像，空 = IP 定位）
-
-    public float fdX = 888, fdY = 46; // 悬浮唱片落点（960×540 逻辑坐标）
-    public float fgX = 864, fgY = 46; // 悬浮手柄落点
+    public String lastMusic = "";     // 最近一次非空歌名：面板默认卡片显示「上次：xxx」
 
     /** 报警静默：规则名 → {连续被关次数, 静默到期时刻 ms}。 */
     private final java.util.HashMap<String, long[]> mute = new java.util.HashMap<>();
@@ -70,15 +68,9 @@ public final class Cfg {
         powerToken = TokenStore.decrypt(sp.getString("powerToken", ""));
         standbyHold = clampD(sp.getFloat("standbyHold", 15f), 3, 60);
         weatherCity = sp.getString("weatherCity", "");
-        fdX = sp.getFloat("fdX", 888f);
-        fdY = sp.getFloat("fdY", 46f);
-        fgX = sp.getFloat("fgX", 864f);
-        fgY = sp.getFloat("fgY", 46f);
+        lastMusic = sp.getString("lastMusic", "");
         readMute(sp.getString("almute", ""));
         if (deviceName.isEmpty()) deviceName = android.os.Build.MODEL;
-        // 落点越界（换了分辨率/脏数据）就回默认，与旧版 fdPos/fgPos 的校验一致
-        if (fdX < 4 || fdY < 4 || fdX > 960 - 40 || fdY > 540 - 40) { fdX = 888; fdY = 46; }
-        if (fgX < 4 || fgY < 4 || fgX > 960 - 86 || fgY > 540 - 58) { fgX = 864; fgY = 46; }
     }
 
     public void save() {
@@ -101,10 +93,7 @@ public final class Cfg {
                 .putString("powerToken", TokenStore.encrypt(powerToken))
                 .putFloat("standbyHold", (float) standbyHold)
                 .putString("weatherCity", weatherCity)
-                .putFloat("fdX", fdX)
-                .putFloat("fdY", fdY)
-                .putFloat("fgX", fgX)
-                .putFloat("fgY", fgY)
+                .putString("lastMusic", lastMusic)
                 .putString("almute", writeMute())
                 .apply();
     }
@@ -172,19 +161,6 @@ public final class Cfg {
         save();
     }
 
-    public void discPos(float x, float y) {
-        fdX = clampF(x, 4, 960 - 62);
-        fdY = clampF(y, 4, 540 - 62);
-        save();
-    }
-
-    public void padPos(float x, float y) {
-        fgX = clampF(x, 4, 960 - 86);
-        fgY = clampF(y, 4, 540 - 58);
-        save();
-    }
-
     private static int clamp(int v, int lo, int hi) { return v < lo ? lo : Math.min(v, hi); }
     private static double clampD(double v, double lo, double hi) { return v < lo ? lo : Math.min(v, hi); }
-    private static float clampF(float v, float lo, float hi) { return v < lo ? lo : Math.min(v, hi); }
 }

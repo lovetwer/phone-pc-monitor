@@ -35,6 +35,9 @@ public static class MicThrough
 
     public static bool IsOn { get { lock (Gate) return _on; } }
 
+    /// <summary>当前输入电平 0~100，给 12 fps 轻帧用（手机端麦克风特效跟声音大小）。</summary>
+    public static double Level { get { lock (Gate) return _level; } }
+
     public static void Apply(bool? on, double? gain)
     {
         lock (Gate)

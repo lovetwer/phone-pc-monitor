@@ -15,7 +15,11 @@ namespace MonitorX.Collect;
 /// </summary>
 public static class WeatherLoop
 {
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
+    // 直连：计划任务进程会沿用系统代理，代理软件关掉后天气也会一起失败
+    static readonly HttpClient Http = new(new HttpClientHandler { UseProxy = false })
+    {
+        Timeout = TimeSpan.FromSeconds(12)
+    };
 
     public static void Run()
     {
@@ -74,15 +78,69 @@ public static class WeatherLoop
         Log.Info($"天气：{city} {temp:0.#}° {text}");
     }
 
-    /// <summary>城市名 → 坐标（open-meteo 地理编码，中文名即可）。</summary>
+    /// <summary>城市名 → 坐标。中文优先走 Photon（OSM 数据，区县覆盖好且国内可直连），
+    /// 短名优先匹配同名县城（"石门" → "石门县"），避免落到重名的镇/街道；
+    /// 匹配不到再退回 open-meteo（大城市的覆盖更稳）。</summary>
     static bool Geocode(string name, out double lat, out double lon, out string city)
+    {
+        var q = name.Trim();
+        // 已经是县级/市级全名就不再补"县"
+        string? county = q.EndsWith('县') || q.EndsWith('市') || q.EndsWith('区') ? null : q + "县";
+        if (GeocodePhoton(q, county, out lat, out lon, out city)) return true;
+        if (GeocodeOpenMeteo(q, out lat, out lon, out city)) return true;
+        return GeocodePhoton(q, null, out lat, out lon, out city);
+    }
+
+    /// <summary>Photon 搜索（OSM）。preferName 非空时只接受 name 完全相等的结果。</summary>
+    static bool GeocodePhoton(string q, string? preferName, out double lat, out double lon, out string city)
+    {
+        lat = lon = 0;
+        city = q;
+        try
+        {
+            var url = "https://photon.komoot.io/api/?q=" + Uri.EscapeDataString(q) + "&limit=8";
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.TryAddWithoutValidation("User-Agent", "MonitorX/1.0");
+            using var resp = Http.Send(req);
+            var s = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            using var g = JsonDocument.Parse(s);
+            if (!g.RootElement.TryGetProperty("features", out var feats) ||
+                feats.ValueKind != JsonValueKind.Array) return false;
+            JsonElement? pick = null;
+            foreach (var f in feats.EnumerateArray())
+            {
+                if (!f.TryGetProperty("properties", out var pr)) continue;
+                string cc = pr.TryGetProperty("countrycode", out var c) ? (c.GetString() ?? "") : "";
+                if (cc != "CN") continue;
+                string nm = pr.TryGetProperty("name", out var n) ? (n.GetString() ?? "") : "";
+                if (preferName is not null && nm != preferName) continue;
+                pick = f;
+                break;
+            }
+            if (pick is null) return false;
+            var coords = pick.Value.GetProperty("geometry").GetProperty("coordinates");
+            lon = coords[0].GetDouble();
+            lat = coords[1].GetDouble();
+            var props = pick.Value.GetProperty("properties");
+            city = props.TryGetProperty("name", out var nn) ? (nn.GetString() ?? q) : q;
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log.Info("Photon 地理编码失败：" + e.Message);
+            return false;
+        }
+    }
+
+    /// <summary>open-meteo 地理编码（中文名即可，但对区县支持差）。</summary>
+    static bool GeocodeOpenMeteo(string name, out double lat, out double lon, out string city)
     {
         lat = lon = 0;
         city = name;
         try
         {
             var url = "https://geocoding-api.open-meteo.com/v1/search?name=" +
-                      Uri.EscapeDataString(name.Trim()) + "&count=1&language=zh&format=json";
+                      Uri.EscapeDataString(name) + "&count=1&language=zh&format=json";
             var s = Http.GetStringAsync(url).GetAwaiter().GetResult();
             using var g = JsonDocument.Parse(s);
             if (!g.RootElement.TryGetProperty("results", out var results) ||

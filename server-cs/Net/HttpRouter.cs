@@ -160,7 +160,14 @@ public static class HttpRouter
             int w = 960;
             try { w = Math.Clamp(int.Parse(ctx.Request.Query["w"].ToString()), 240, 1600); } catch { }
 
-            var jpg = WinShot.Shot(h, w, useCache: false);
+            // 首帧重试：最小化窗口刚做屏外租赁 / 窗口刚拖动尺寸时，前一两帧可能还没画出来，
+            // 别一上来就 404 让手机反复重连。窗口句柄没了则立即放弃。
+            byte[]? jpg = WinShot.Shot(h, w, useCache: false);
+            for (int i = 0; jpg is null && i < 12 && WinShot.Exists(h); i++)
+            {
+                await Task.Delay(120, ctx.RequestAborted);
+                jpg = WinShot.Shot(h, w, useCache: false);
+            }
             if (jpg is null)
             {
                 ctx.Response.StatusCode = 404;
@@ -171,18 +178,29 @@ public static class HttpRouter
             ctx.Response.Headers.CacheControl = "no-store";
             try
             {
-                while (jpg is not null && !ctx.RequestAborted.IsCancellationRequested)
+                int nullStreak = 0;
+                while (!ctx.RequestAborted.IsCancellationRequested)
                 {
-                    await ctx.Response.WriteAsync(
-                        "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + jpg.Length + "\r\n\r\n");
-                    await ctx.Response.Body.WriteAsync(jpg);
-                    await ctx.Response.WriteAsync("\r\n");
-                    await ctx.Response.Body.FlushAsync();
+                    if (jpg is not null)
+                    {
+                        await ctx.Response.WriteAsync(
+                            "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + jpg.Length + "\r\n\r\n");
+                        await ctx.Response.Body.WriteAsync(jpg);
+                        await ctx.Response.WriteAsync("\r\n");
+                        await ctx.Response.Body.FlushAsync();
+                        nullStreak = 0;
+                    }
+                    else
+                    {
+                        // 偶发抓图失败（窗口最小化切换/拖动/纯色未合成）不直接掐断整条流；
+                        // 连续 ~3s 抓不到或窗口已关闭才结束响应，让手机走断线重连。
+                        if (!WinShot.Exists(h) || ++nullStreak >= 30) break;
+                    }
 
                     // 目标 ~15fps：先抓下一帧（耗时计入预算），剩余时间才睡；抓图慢就自然降帧
                     var t1 = Environment.TickCount64;
                     jpg = WinShot.Shot(h, w, useCache: false);
-                    int wait = 66 - (int)(Environment.TickCount64 - t1);
+                    int wait = (nullStreak > 0 ? 100 : 66) - (int)(Environment.TickCount64 - t1);
                     if (wait > 0) await Task.Delay(wait, ctx.RequestAborted);
                 }
             }
@@ -375,6 +393,31 @@ public static class HttpRouter
                 return;
             }
             MusicLoop.Enqueue(action);
+            await WriteJson(ctx, "{\"ok\":true}");
+        });
+
+        // 给副屏宠物发消息/事件（托盘小窗、脚本 curl 均可调）：进限流队列由宠物剧场自动演出
+        app.MapPost("/api/notify", async (HttpContext ctx) =>
+        {
+            var body = await ReadJson(ctx);
+            string title = body?["title"]?.GetValue<string>() ?? "";
+            string text = body?["body"]?.GetValue<string>() ?? body?["text"]?.GetValue<string>() ?? "";
+            string appName = body?["app"]?.GetValue<string>() ?? "主人留言";
+            string kind = body?["kind"]?.GetValue<string>() ?? "user";
+            string act = body?["action"]?.GetValue<string>() ?? "";
+            string petArg = body?["pet"]?.GetValue<string>() ?? "";
+            if (act.Length > 0) NotifyLoop.PetCommand(act, petArg);
+            NotifyLoop.Enqueue(appName, title, text, kind);
+            await WriteJson(ctx, "{\"ok\":true}");
+        });
+
+        // 电脑端遥控副屏宠物：{"action":"feed|play|pat|cool|switch|select","pet":"0|1|2"}
+        app.MapPost("/api/pet", async (HttpContext ctx) =>
+        {
+            var body = await ReadJson(ctx);
+            string act = body?["action"]?.GetValue<string>() ?? "";
+            string petArg = body?["pet"]?.GetValue<string>() ?? "";
+            NotifyLoop.PetCommand(act, petArg);
             await WriteJson(ctx, "{\"ok\":true}");
         });
 

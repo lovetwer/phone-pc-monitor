@@ -157,15 +157,34 @@ public final class Music {
         String key = (d.mTitle == null ? "" : d.mTitle) + "|" + (d.mArtist == null ? "" : d.mArtist);
         if (!key.equals(songKey)) onSongChange(key, now);
 
+        tickLyrics(d, now);
+        if (!key.isEmpty() && art == null && !artFail && !artBusy && now >= artNextAt) {
+            artBusy = true;
+            fetchArt(key, artTry);
+        }
+    }
+
+    /** 面板页也要拉歌词：不在音乐页时左下角卡片同样显示当前歌词行。 */
+    public void tickLyrics(Data d, long now) {
+        String key = (d.mTitle == null ? "" : d.mTitle) + "|" + (d.mArtist == null ? "" : d.mArtist);
         if (d.mLrev >= 0 && (!key.equals(lyrReqKey) || d.mLrev != lyrRev) && now - lyrReqAt > 4000) {
             lyrReqKey = key;
             lyrRev = d.mLrev;
             lyrReqAt = now;
             fetchLyrics(d.mTitle, d.mArtist);
         }
-        if (!key.isEmpty() && art == null && !artFail && !artBusy && now >= artNextAt) {
-            artBusy = true;
-            fetchArt(key, artTry);
+    }
+
+    /** 当前播放位置对应的歌词行与下一行（供首页左下角右侧歌词栏显示）。 */
+    public String[] currentLyrics(double t) {
+        synchronized (this) {
+            int n = lrc.size();
+            int idx = -1;
+            for (int i = 0; i < n; i++) if (lrc.get(i)[0] <= t) idx = i;
+            return new String[]{
+                    idx < 0 ? "" : lrcText.get(idx),
+                    idx + 1 < n ? lrcText.get(idx + 1) : ""
+            };
         }
     }
 
@@ -429,10 +448,10 @@ public final class Music {
         Canvas bc = new Canvas(bm);
         bc.setDensity(Bitmap.DENSITY_NONE);
         bc.scale(px, px);
-        // 渐变主色 = 封面主色：上浅下深（两端拉开，渐变要一眼看得出）
+        // 渐变主色 = 封面主色：上浅下深，但底部只压一点点暗（V 0.26 那档看着快成黑色了）
         int c0 = android.graphics.Color.HSVToColor(new float[]{hue, 0.24f, 1.00f});
-        int c1 = android.graphics.Color.HSVToColor(new float[]{hue, 0.55f, 0.62f});
-        int c2 = android.graphics.Color.HSVToColor(new float[]{hue, 0.75f, 0.26f});
+        int c1 = android.graphics.Color.HSVToColor(new float[]{hue, 0.50f, 0.70f});
+        int c2 = android.graphics.Color.HSVToColor(new float[]{hue, 0.50f, 0.60f});
         LinearGradient g = new LinearGradient(0, 0, 0, 540,
                 new int[]{c0, c1, c2}, new float[]{0f, 0.46f, 1f},
                 Shader.TileMode.CLAMP);
@@ -443,7 +462,7 @@ public final class Music {
         // 原来三团红色柔光改成中性：亮的地方提白、右下角压一点灰，色相全交给上面的 tint
         glow(bc, 96, 21.6f, 520, 0x2FFFFFFF);
         glow(bc, 250, 248, 420, 0x1AFFFFFF);
-        glow(bc, 883, 518, 500, 0x14000000);
+        glow(bc, 883, 518, 500, 0x0A000000);
         return bm;
     }
 
@@ -1003,6 +1022,7 @@ public final class Music {
 
     // ══ K 歌话筒：扁平小图标（歌词右下角）═══
     private RadialGradient micGlowG;
+    private final android.graphics.Matrix micGlowM = new android.graphics.Matrix();
 
     private float micLv = 0;
 
@@ -1014,12 +1034,17 @@ public final class Music {
             micLv += (lv - micLv) * 0.22f;
             if (micGlowG == null)
                 micGlowG = new RadialGradient(MIC_CX, MIC_CY + 2, 56,
-                        new int[]{0x52FFFFFF, 0x00FFFFFF}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+                        new int[]{0xD9FFFFFF, 0x66FFFFFF, 0x00FFFFFF}, new float[]{0f, 0.45f, 1f},
+                        Shader.TileMode.CLAMP);
             float br = 0.62f + 0.38f * (float) Math.sin(now / 520.0);
+            float r = 30f + 26f * micLv;
+            // 渐变随绘制半径缩放，边缘始终在 0 透明度上，不会露出一圈硬边
+            micGlowM.setScale(r / 56f, r / 56f, MIC_CX, MIC_CY + 2);
+            micGlowG.setLocalMatrix(micGlowM);
             Ui.P.setShader(micGlowG);
             Ui.P.setStyle(Paint.Style.FILL);
-            Ui.P.setAlpha((int) ((70 + 165 * micLv) * br));
-            c.drawCircle(MIC_CX, MIC_CY + 2, 30 + 26 * micLv, Ui.P);
+            Ui.P.setAlpha((int) ((120 + 135 * micLv) * br));
+            c.drawCircle(MIC_CX, MIC_CY + 2, r, Ui.P);
             Ui.P.setAlpha(255);
             Ui.P.setShader(null);
             Ui.P.setStyle(Paint.Style.FILL);

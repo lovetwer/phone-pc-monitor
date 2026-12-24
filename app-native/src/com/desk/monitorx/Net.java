@@ -41,7 +41,10 @@ public final class Net {
     private Thread th;
     private Sink sink;
 
-    public void setSink(Sink s) { sink = s; }
+    public synchronized void setSink(Sink s) { sink = s; }
+
+    /** 只允许当前持有者清空回调：旧 Activity 的 onDestroy 晚于新 Activity 的 onResume 时，不能抹掉新实例的 sink。 */
+    public synchronized void clearSink(Sink s) { if (sink == s) sink = null; }
 
     public synchronized void start() {
         if (running) return;
@@ -122,7 +125,7 @@ public final class Net {
         Socket s = new Socket();
         s.setTcpNoDelay(true);
         s.connect(new InetSocketAddress(c.host, c.wsPort), 4000);
-        s.setSoTimeout(45000);      // 服务端 20s 一次 ping，45s 没动静就是死了
+        s.setSoTimeout(15000);      // 健康链路整包 1Hz、轻帧 12fps；15s 连 TCP 字节都没有就是链路死了
         sock = s;
         InputStream in = new BufferedInputStream(s.getInputStream(), 8192);
         OutputStream out = s.getOutputStream();
@@ -166,6 +169,7 @@ public final class Net {
         byte[] hdr = new byte[8];
         ByteArrayOutputStream msg = new ByteArrayOutputStream(4096);
         boolean frag = false;
+        long lastFullAt = System.currentTimeMillis();
         while (running) {
             if (!readFully(in, hdr, 2)) throw new IOException("EOF");
             boolean fin = (hdr[0] & 0x80) != 0;
@@ -195,12 +199,12 @@ public final class Net {
                     if (frag && msg.size() > 0) msg.write(payload);
                     else { msg.reset(); msg.write(payload); }
                     frag = !fin;
-                    if (fin) dispatch(msg.toString("UTF-8"));
+                    if (fin && dispatch(msg.toString("UTF-8"))) lastFullAt = System.currentTimeMillis();
                     break;
                 case 0x0:   // continuation
                     msg.write(payload);
                     frag = !fin;
-                    if (fin) dispatch(msg.toString("UTF-8"));
+                    if (fin && dispatch(msg.toString("UTF-8"))) lastFullAt = System.currentTimeMillis();
                     break;
                 case 0x8:   // close
                     throw new IOException("服务端关闭");
@@ -211,15 +215,25 @@ public final class Net {
                 default:
                     break;
             }
+            // 应用层活性判据：Kestrel 的 20s keepalive ping 会刷新 TCP 的 SoTimeout，光收到 ping/pong
+            // 不代表整包还在推。整包 12s 没到就主动断开重连，交给重连循环 + HTTP 轮询兜底恢复。
+            if (System.currentTimeMillis() - lastFullAt > 12000) {
+                throw new IOException("整包 12s 未到，主动重连");
+            }
         }
     }
 
-    private void dispatch(String text) {
-        if (sink == null || text.isEmpty()) return;
+    /** @return true 表示这是一包整包（已回调 onPacket），false 为轻帧或无效包。 */
+    private boolean dispatch(String text) {
+        if (sink == null || text.isEmpty()) return false;
         // 轻帧就是 {"spec":[...]}（WsHub.cs:121），整包里的 spec 是第 174 行的追加项，
         // 只有轻帧会以它开头。原来按 length<400 判：歌名短时整包会被当成轻帧丢掉。
-        if (text.startsWith("{\"spec\"")) sink.onSpecPacket(text);
-        else sink.onPacket(text);
+        if (text.startsWith("{\"spec\"")) {
+            sink.onSpecPacket(text);
+            return false;
+        }
+        sink.onPacket(text);
+        return true;
     }
 
     private static boolean readFully(InputStream in, byte[] buf, int n) throws IOException {
@@ -315,12 +329,32 @@ public final class Net {
      * 切帧回调。比轮询少了每帧一次 HTTP 往返，窗口镜像的实时串流走这里。
      * 流断/出错抛 IOException，正常结束（sink 让停）返回。
      */
+    private static final java.util.Timer STREAM_WD =
+            new java.util.Timer("jpeg-wd", true);   // daemon：不阻止进程退出
+
     public static void httpJpegStream(String path, int idleTimeoutMs, JpegSink sink) throws IOException {
         HttpURLConnection c = open(path, "GET", idleTimeoutMs);
+        final long[] lastFrame = { System.currentTimeMillis() };
+        final boolean[] stopped = { false };
+        final long stallMs = 7000;
+        // 看门狗：TCP 上零星有字节也会重置 readTimeout，若拆帧器一直等不到完整帧会永远卡住。
+        // 超过 7s 没出完整帧就主动 disconnect 掐断连接，让外层循环重连。
+        java.util.TimerTask wd = new java.util.TimerTask() {
+            @Override public void run() {
+                synchronized (stopped) {
+                    if (stopped[0]) return;
+                    if (System.currentTimeMillis() - lastFrame[0] > stallMs) {
+                        try { c.disconnect(); } catch (Exception ignored) { }
+                    }
+                }
+            }
+        };
+        STREAM_WD.schedule(wd, 1500, 1500);
         try {
             int code = c.getResponseCode();
             if (code != 200) { fail(code, c); return; }
             lastHttpErr = null;
+            lastFrame[0] = System.currentTimeMillis();
             InputStream in = new BufferedInputStream(c.getInputStream(), 65536);
             ByteArrayOutputStream frame = new ByteArrayOutputStream(65536);
             byte[] buf = new byte[16384];
@@ -334,7 +368,13 @@ public final class Net {
                         frame.write(b);
                         if (prev == 0xFF && b == 0xD9) {          // EOI：一帧完
                             inFrame = false;
-                            if (!sink.onFrame(frame.toByteArray())) return;
+                            byte[] jpg = frame.toByteArray();
+                            frame.reset();
+                            lastFrame[0] = System.currentTimeMillis();
+                            if (!sink.onFrame(jpg)) return;
+                        } else if (frame.size() > 3 * 1024 * 1024) {
+                            // 拆帧错位丢了 EOI 的兜底：单帧不可能超 3MB，丢弃重新找 SOI
+                            inFrame = false;
                             frame.reset();
                         }
                     } else if (prev == 0xFF && b == 0xD8) {       // SOI：新帧起
@@ -347,6 +387,8 @@ public final class Net {
                 }
             }
         } finally {
+            synchronized (stopped) { stopped[0] = true; }
+            wd.cancel();
             c.disconnect();
         }
     }

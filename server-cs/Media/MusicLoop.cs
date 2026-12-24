@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32;
 using MonitorX.Core;
 using MonitorX.Lyrics;
 
@@ -60,9 +63,152 @@ public static class MusicLoop
 
                 var sess = SmtcSource.Pick(smtc.Sessions());
                 if (sess is not null) await smtc.ControlAsync(sess, action);
+
+                // play 落空兜底：电脑上没有正在响应的播放器时，自动把洛雪拉起来并开播
+                if (action == "play") Task.Run(() => EnsurePlayableAsync());
             }
             catch (Exception e) { Log.Warn("音乐控制失败: " + e.Message); }
         }
+    }
+
+    static readonly object WakeGate = new();
+    static bool _waking;
+
+    static bool PlayingNow()
+    {
+        var m = State.Music;
+        return m is not null && m.Playing && State.Now() - m.Ts < 6.0;
+    }
+
+    static string? FindLxExe()
+    {
+        try
+        {
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string p1 = Path.Combine(local, "Programs", "lx-music-desktop", "lx-music-desktop.exe");
+            if (File.Exists(p1)) return p1;
+        }
+        catch { }
+        // 兜底：注册表 App Paths / 卸载项（用户自定义目录安装的情况）
+        try
+        {
+            foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+            {
+                try
+                {
+                    using var ap = hive.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\lx-music-desktop.exe");
+                    var p = ap?.GetValue(null) as string;
+                    if (!string.IsNullOrWhiteSpace(p) && File.Exists(p.Trim('"'))) return p.Trim('"');
+                }
+                catch { }
+            }
+            using var un = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall");
+            if (un is not null)
+            {
+                foreach (var sub in un.GetSubKeyNames())
+                {
+                    try
+                    {
+                        using var k = un.OpenSubKey(sub);
+                        var dn = k?.GetValue("DisplayName") as string ?? "";
+                        if (dn.IndexOf("lx-music", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        var loc = k?.GetValue("InstallLocation") as string;
+                        if (!string.IsNullOrWhiteSpace(loc))
+                        {
+                            var cand = Path.Combine(loc, "lx-music-desktop.exe");
+                            if (File.Exists(cand)) return cand;
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    static async Task EnsurePlayableAsync()
+    {
+        lock (WakeGate)
+        {
+            if (_waking) return;
+            _waking = true;
+        }
+        try
+        {
+            // 1) 刚发的普通 play 可能正在生效（例如 SMTC 播放器恢复中），先看 1.5s
+            for (int i = 0; i < 6 && !PlayingNow(); i++) await Task.Delay(250);
+            if (PlayingNow()) return;
+
+            // 2) 洛雪进程还在但 API 退避没回来：直接重试一次洛雪 play
+            LxApi.ResetBackoff();
+            if (LxApi.Control("play"))
+            {
+                for (int i = 0; i < 6 && !PlayingNow(); i++) await Task.Delay(250);
+                if (PlayingNow()) return;
+            }
+
+            // 3) 洛雪没运行 → 找到安装路径并拉起
+            var procs = Process.GetProcessesByName("lx-music-desktop");
+            bool running = procs.Length > 0;
+            foreach (var p in procs) p.Dispose();
+            if (!running)
+            {
+                string? exe = FindLxExe();
+                if (exe is null)
+                {
+                    Log.Warn("唤醒播放：未找到洛雪音乐（lx-music-desktop.exe）安装路径");
+                    return;
+                }
+                try
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = exe,
+                        WorkingDirectory = Path.GetDirectoryName(exe) ?? "",
+                        UseShellExecute = true,
+                    });
+                    Log.Info("唤醒播放：已启动洛雪音乐 " + exe);
+                }
+                catch (Exception e)
+                {
+                    Log.Warn("唤醒播放：启动洛雪失败 " + e.Message);
+                    return;
+                }
+            }
+
+            // 4) 等洛雪开放 API 上线（冷启动一般 3~10s），上线后补一发 play 双保险
+            double deadline = State.Now() + 20.0;
+            bool retried = false;
+            while (State.Now() < deadline)
+            {
+                if (PlayingNow())
+                {
+                    Log.Info("唤醒播放：洛雪已开始播放");
+                    return;
+                }
+                LxApi.ResetBackoff();
+                var st = LxApi.Status();
+                if (st is not null)
+                {
+                    // 若洛雪已在放，无需重复打扰；没在放就发 play
+                    if (st.status != "playing" && (st.name ?? "").Length > 0)
+                    {
+                        LxApi.Control("play");
+                        await Task.Delay(800);
+                    }
+                    else if ((st.name ?? "").Length == 0 && !retried)
+                    {
+                        LxApi.Control("play");
+                        retried = true;
+                    }
+                }
+                await Task.Delay(500);
+            }
+            Log.Warn("唤醒播放：等待超时仍未开始播放（可能歌单为空）");
+        }
+        catch (Exception e) { Log.Warn("唤醒播放异常: " + e.Message); }
+        finally { lock (WakeGate) _waking = false; }
     }
 
     sealed class Info

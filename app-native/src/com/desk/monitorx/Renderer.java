@@ -21,12 +21,10 @@ public final class Renderer {
     private static final long STANDBY_AFTER_MS = 6000;
 
     public final Data data;
-    public final Panel panel = new Panel();
+    public final Panel panel;
     public final Music music = new Music();
     public final Game game = new Game();
     public final Standby standby = new Standby();
-    public final FloatDisc disc = new FloatDisc();
-    public final FloatPad pad = new FloatPad();
 
     public int screen = PANEL;
     private int lastScreen = PANEL;
@@ -34,13 +32,15 @@ public final class Renderer {
     private float scale = 1, ox = 0, oy = 0;
     private int vw = 1920, vh = 1080;
 
-    // ── 音乐状态机（对齐 mSeen / mHiddenByPause / mPausedAt / mFloated / mExitAt）──
+    // ── 音乐/游戏状态机：自动进页 + 用户主动返回后的锁（替代旧悬浮窗态）──
     private boolean muSeen = false;
     private boolean muHidden = false;
     private long muPausedAt = 0;
-    private long muExitAt = 0;
-    public boolean discFloated = false;
-    public boolean padFloated = false;
+    private boolean muDismissed = false;
+    private boolean muStopped = false;
+    private String muDismissTitle = null;
+    private boolean gameDismissed = false;
+    private String gameDismissName = null;
 
     private boolean themeInit = false;
     private long lastThemeCheck = 0;
@@ -59,7 +59,7 @@ public final class Renderer {
 
     private Vibrator vib;
 
-    public Renderer(Data d) { data = d; }
+    public Renderer(Data d, Runnable onArtReady) { data = d; panel = new Panel(onArtReady); }
 
     public void init(Context c) {
         Object s = c.getSystemService(Context.VIBRATOR_SERVICE);
@@ -133,17 +133,16 @@ public final class Renderer {
             default:
                 // 颜色补间每帧重算：先清脏标记，Panel.draw 里的 Ui.colTween 会重新置位
                 Ui.tweening = false;
+                music.tickLyrics(data, now);
+                String[] lyr = music.currentLyrics(data.musicPos());
+                panel.lyricLine = lyr[0];
+                panel.lyricNext = lyr[1];
+                game.tickHist(data, now);
+                panel.waveN = game.histCopy(panel.wave, panel.waveShiftOut);
                 panel.alertOn = alertOn;
                 panel.offlinePill = offlinePill;
                 panel.draw(c, data, now);
                 anim = panel.animating();
-                if (discFloated) { disc.draw(c, data, now); anim |= disc.animating(); }
-                if (padFloated) {
-                    // 收起期间也要按包推帧率历史（基线 gpFloatTick），否则展回游戏页是一条长断口
-                    game.tick(data, now);
-                    pad.draw(c, data, now);
-                    anim |= pad.animating();
-                }
                 break;
         }
 
@@ -180,28 +179,36 @@ public final class Renderer {
         }
 
         if (data.gaming && data.gameName != null && !data.gameName.isEmpty()) {
-            // 游戏模式跳过整套音乐逻辑；悬浮唱片跟着收，悬浮手柄态下画面回面板叠小窗
-            if (!padFloated) { screen = GAME; return; }
-            if (discFloated) disc.hide();
-            discFloated = false;
-            muHidden = true;
-            muPausedAt = 0;
-            screen = PANEL;
+            // 游戏模式跳过整套音乐逻辑；用户主动返回面板后本局不再自动弹回
+            if (gameDismissed && data.gameName.equals(gameDismissName)) {
+                screen = PANEL;
+                return;
+            }
+            gameDismissed = false;
+            screen = GAME;
             return;
         }
-        if (padFloated) { padFloated = false; pad.hide(); }
+        gameDismissed = false;
 
         boolean hasMusic = data.mHas && data.mTitle != null && !data.mTitle.isEmpty();
         boolean muFirst = !muSeen;
         if (hasMusic) muSeen = true;
 
         if (hasMusic) {
-            if (discFloated) {
-                // 悬浮唱片：只有真在放才露出来，停了跟着收（恢复播放再冒）
-                if (data.mPlaying) disc.show();
-                else disc.hide();
-                screen = PANEL;
-                return;
+            if (muDismissed) {
+                // 换歌，或这一首停过之后再播 → 解锁，恢复自动进页
+                if (!data.mTitle.equals(muDismissTitle)) {
+                    muDismissed = false;
+                    muStopped = false;
+                } else if (!data.mPlaying && !data.mHold) {
+                    muStopped = true;
+                } else if (muStopped) {
+                    muDismissed = false;
+                    muStopped = false;
+                } else {
+                    screen = PANEL;
+                    return;
+                }
             }
             if (muFirst && !data.mPlaying && !data.mHold) {
                 // 冷启动 SMTC 还报着上一首：不能先闪一下音乐页
@@ -229,48 +236,42 @@ public final class Renderer {
             return;
         }
 
+        muDismissed = false;
+        muStopped = false;
         // 停留模式：歌停了/会话没了，画面冻在最后一首（Data 保留旧字段）
-        if (Cfg.get().stay && muSeen && !muHidden && !discFloated) { screen = MUSIC; return; }
+        if (Cfg.get().stay && muSeen && !muHidden) { screen = MUSIC; return; }
         screen = PANEL;
-        if (!(Cfg.get().stay && muSeen) && !discFloated) muHidden = false;
-        muPausedAt = 0;
-    }
-
-    /** 手动离开音乐页的唯一入口：左滑 / 停留模式点唱片 → 收成悬浮唱片回仪表盘。 */
-    public void exitMusicToFloat() {
-        discFloated = true;
-        muHidden = true;
-        muPausedAt = 0;
-        muExitAt = System.currentTimeMillis();
-        if (data.mPlaying) disc.show();
-        else disc.hide();
-    }
-
-    /** 停留模式下点唱片的 600ms 幽灵点击保护。 */
-    public boolean musicDiscTap() {
-        if (!Cfg.get().stay || System.currentTimeMillis() - muExitAt < 600) return false;
-        exitMusicToFloat();
-        return true;
-    }
-
-    /** 轻点悬浮唱片：展开回音乐页。 */
-    public void openMusic() {
-        discFloated = false;
         muHidden = false;
         muPausedAt = 0;
-        disc.hide();
     }
 
-    /** 游戏页左滑 → 收成悬浮手柄回面板。 */
-    public void exitGameToFloat() {
-        padFloated = true;
-        pad.show();
+    /** 手动离开音乐页：左滑 / 停留模式点唱片 → 回面板，左下角卡片显示摘要。 */
+    public void exitMusic() {
+        muDismissed = true;
+        muDismissTitle = data.mTitle;
+        muStopped = false;
+        muHidden = true;
+        muPausedAt = 0;
     }
 
-    /** 轻点悬浮手柄：立刻铺满游戏页。 */
+    /** 面板左下角音乐卡片：点一下重新展开音乐页。 */
+    public void openMusic() {
+        if (!data.mHas || data.mTitle == null || data.mTitle.isEmpty()) return;
+        muDismissed = false;
+        muHidden = false;
+        muPausedAt = 0;
+    }
+
+    /** 手动离开游戏页：左滑 / 点「游戏模式」徽标 → 回面板，左下角卡片显示摘要。 */
+    public void exitGame() {
+        gameDismissed = true;
+        gameDismissName = data.gameName;
+    }
+
+    /** 面板左下角游戏卡片：点一下重新展开游戏页。 */
     public void openGame() {
-        padFloated = false;
-        pad.hide();
+        if (!data.gaming || data.gameName == null || data.gameName.isEmpty()) return;
+        gameDismissed = false;
     }
 
     // ══ 功能 C：报警（CPU/GPU 过热、风扇停转、磁盘将满、帧率骤降、掉线）══

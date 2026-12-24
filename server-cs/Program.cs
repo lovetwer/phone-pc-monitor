@@ -90,6 +90,7 @@ internal static partial class Program
         GameSessions.Load();
         GameConfig.Reload();
         Pairing.Load();
+        Collect.WinShot.RecoverStranded();
 
         var sensors = new HardwareSensors();
         var hub = new WsHub();
@@ -163,6 +164,7 @@ internal static partial class Program
         Workers.Start("game", GameLoop.Run);
         Workers.Start("procs", ProcLoop.Run);
         Workers.Start("weather", WeatherLoop.Run);
+        Workers.Start("notify", MonitorX.Collect.NotifyLoop.Run);
         // --test-wall=<图片>：双跑对照时手工塞一张海报，好把 /api/game/wall 的 200 分支验到
         var tw = args.FirstOrDefault(a => a.StartsWith("--test-wall=", StringComparison.Ordinal));
         if (tw is not null)

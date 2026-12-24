@@ -60,15 +60,33 @@ public final class Panel {
 
     // ── 底栏 ──
     private static final float BAR_L = 10, BAR_T = 395, BAR_R = 950, BAR_B = 526;
-    private static final float CORE_X = 29, CORE_Y = 436, CORE_AREA = 443.05f, CORE_PITCH = 20, CORE_GAPX = 20;
+    // 左半「音乐 / 游戏」卡片（替代原核心负载区），右半仍是磁盘
+    private static final float ACT_X = 29, ACT_R = 475, ACT_TOP = 430, ACT_BOT = 518;
+    private static final float ART_S = 84, ART_Y = 431;        // 封面 / 海报缩略图
+    private static final float INFO_X = ACT_X + ART_S + 13;    // 信息起点 126
+    private static final float INFO_R = 288;                   // 音乐信息右界（右侧留给歌词栏）
+    private static final float LYR_X = 310, LYR_R = ACT_R;     // 歌词栏 310..475
+    private static final float MUS_BAR_H = 6;
     private static final float DK_X = 509, DK_Y = 436, DK_AREA = 421.95f, DK_H = 22, DK_GAP = 8;
+    /** 当前左下角卡片展示的是谁：0=音乐 1=游戏 -1=都无（由 draw 写入，hit 读）。 */
+    private int shownCard = -1;
+    /** 左下角唱片旋转角（播放中按 20°/s 累积，与音乐页黑胶一致）。 */
+    private float artRot = 0;
+    private long lastArtMs = 0;
+    /** Renderer 每帧写入的当前 / 下一句歌词，供左下角音乐卡片右侧歌词栏显示。 */
+    public String lyricLine = "", lyricNext = "";
+    /** 帧率历史（60 格，NaN 为断口）与亚秒平移量，供游戏卡右侧波浪图。 */
+    public final float[] wave = new float[60];
+    public final float[] waveShiftOut = new float[1];
+    public int waveN = 0;
+    private final float[] wx = new float[64], wy = new float[64];
+    private final Path wavePath = new Path(), fillPath = new Path();
 
     private static final DashPathEffect DASH = new DashPathEffect(new float[]{3f, 3f}, 0);
 
     // ── 动画状态 ──
     private float cpuCur = Float.NaN, gpuCur = Float.NaN;
     private final An cpuPct = new An(0), gpuPct = new An(0), ramPct = new An(0), swapPct = new An(0);
-    private final An[] core = new An[128];
     private final An[] disk = new An[8];
     private final float[] cellCur = new float[RAM_CELLS];
 
@@ -107,6 +125,11 @@ public final class Panel {
     public boolean offlinePill;
     /** 报警中：顶栏左四元素（机器名/在线 pill/运行时间/点）让位给红条，Renderer 每帧写。 */
     public boolean alertOn;
+
+    // ── 左下角卡片的封面 / 海报缓存 ──
+    public final CardArt art;
+    /** 右下角宠物小剧场（替代原磁盘绘制区）。 */
+    public final Pet pet = new Pet();
 
     // ── 历史曲线 ──
     private final float[] hD = new float[40], hU = new float[40];
@@ -156,13 +179,22 @@ public final class Panel {
     /** 是否还有补间在跑（决定面板静止帧能不能跳过）。 */
     public boolean animBusy() {
         if (animating) return true;
+        long now = System.currentTimeMillis();
         // Ui.tweening 由本帧的 Ui.colTween 置位（Renderer 每帧 draw 前清零）。
         if (Ui.tweening) return true;
-        if (introLive(System.currentTimeMillis())) return true;
+        if (introLive(now)) return true;
+        if (pet.busy(now)) return true;
         if (cpuPct.busy() || gpuPct.busy() || ramPct.busy() || swapPct.busy()) return true;
-        for (int i = 0; i < core.length; i++) { An a = core[i]; if (a != null && a.busy()) return true; }
         for (int i = 0; i < disk.length; i++) { An a = disk[i]; if (a != null && a.busy()) return true; }
         return false;
+    }
+
+    private static boolean hasMusic(Data d) {
+        return d.mHas && d.mTitle != null && !d.mTitle.isEmpty();
+    }
+
+    private static boolean hasGame(Data d) {
+        return d.gaming && d.gameName != null && !d.gameName.isEmpty();
     }
 
     /** 链路通断（HTTP/WS 失败时由外部置 false，对应网页 setOnline）。 */
@@ -185,20 +217,34 @@ public final class Panel {
     private Bitmap chrome;
 
     // 命中区（绘制时写入）
-    public static final int A_GEAR = 1, A_CLOCK = 2;
+    public static final int A_GEAR = 1, A_CLOCK = 2, A_MUSIC_CARD = 3, A_GAME_CARD = 4,
+            A_IDLE_PLAY = 5, A_IDLE_PROCS = 6, A_IDLE_MIRROR = 7;
     /** 时钟点按语义：单击切明暗、220ms 内二次点击回「自动」。分派在 MainActivity。 */
     public static final long CLOCK_DBL_MS = 220;
     private float gearX = 380, gearY = 20.5f, clockX = 852;
+    // 默认态卡片（无游戏无音乐）：左侧唤醒音乐，右侧竖线隔开的两枚快捷图标
+    private static final float IDLE_DIV_X = 299f;
+    private final Runnable onArtReady;
+    private volatile long idleWaitUntil = 0, idleMsgUntil = 0;
+    private volatile String idleMsgTitle = "", idleMsgSub = "";
 
     public int hit(float lx, float ly) {
         if (lx >= gearX - 6 && lx <= gearX + 30 && ly >= gearY - 6 && ly <= gearY + 30) return A_GEAR;
         // 时钟命中区铺满右半边顶栏（数字 + 冒号留白），点哪儿都算
         if (lx >= clockX - 10 && lx <= CLOCK_R + 6 && ly >= HD_Y && ly <= HD_Y + HD_H) return A_CLOCK;
+        // 左下角：音乐/游戏在跑时点卡片展开全屏页；都不在跑时按默认态三区命中
+        if (lx >= ACT_X - 6 && lx <= ACT_R + 6 && ly >= ACT_TOP && ly <= ACT_BOT) {
+            if (shownCard == 0) return A_MUSIC_CARD;
+            if (shownCard == 1) return A_GAME_CARD;
+            if (lx < IDLE_DIV_X) return A_IDLE_PLAY;
+            return lx < (IDLE_DIV_X + ACT_R) / 2f ? A_IDLE_PROCS : A_IDLE_MIRROR;
+        }
         return 0;
     }
 
-    public Panel() {
-        for (int i = 0; i < core.length; i++) core[i] = new An(0);
+    public Panel(Runnable onArtReady) {
+        this.onArtReady = onArtReady;
+        art = new CardArt(onArtReady);
         for (int i = 0; i < disk.length; i++) disk[i] = new An(0);
     }
 
@@ -258,7 +304,7 @@ public final class Panel {
         if (introDone || introAt != 0 || !d.valid) return;
         introDone = true;
         introAt = now;
-        introRails = 3 + Math.max(0, Math.min(d.coresN, 32));
+        introRails = 3;     // CPU / GPU / 交换三条主轨
         long span = (long) (1000 * (2.0f + 0.015f * (introRails - 1))) + 80;
         introUntil = now + Math.min(span, 4000);   // 4s 兜底，同旧版 safety 定时器
     }
@@ -296,7 +342,7 @@ public final class Panel {
         return 1f;
     }
 
-    /** 某条轨道的自检值；railP 顺序 = CPU 轨 / GPU 轨 / 交换轨 / 核心轨，逐条错开 15ms。 */
+    /** 某条轨道的自检值；railP 顺序 = CPU 轨 / GPU 轨 / 交换轨，逐条错开 15ms。 */
     private float introRail(float target, int idx, long now) {
         return introEnv(target, 100f, 0d, 0.90 + idx * 0.015d, 6f, now);
     }
@@ -478,37 +524,9 @@ public final class Panel {
         Ui.P.setColor(Ui.dark ? 0x0DFFFFFF : 0xFFFFFFFF);
         Ui.R.set(BAR_L + 18, BAR_T + 1, BAR_R - 18, BAR_T + 2);
         c.drawRect(Ui.R, Ui.P);
-        iconCores(c, CORE_X, 412);
-        Ui.txtLS(c, "核心负载", CORE_X + 17, 419, 13, Ui.mut, Ui.SANS_B, 0.5f);
-        iconDisk(c, DK_X, 412);
-        Ui.txtLS(c, "磁盘", DK_X + 17, 419, 13, Ui.mut, Ui.SANS_B, 0.5f);
-        // 核心标签+轨道、磁盘轨道：几何只跟数量有关，数量变了重烘
-        int n = d.coresN;
-        if (n > 0) {
-            int cols = coreCols(n);
-            float cw = (CORE_AREA - (cols - 1) * CORE_GAPX) / cols;
-            for (int k = 0; k < n; k++) {
-                float x = CORE_X + (k % cols) * (cw + CORE_GAPX);
-                float cy = CORE_Y + (k / cols) * CORE_PITCH + CORE_PITCH / 2f;
-                Ui.txtLS(c, "C" + k, x, cy, 12, Ui.mut, Ui.SANS_B, 0);
-                Ui.railTrack(c, x + 26, cy - 4, cw - 26 - 40, 8);
-            }
-        }
-        int dn = d.disksN;
-        if (dn > 0) {
-            for (int i = 0; i < dn; i++) {
-                float y = DK_Y + i * dkPitch(dn);
-                float cy = y + dkH(dn) / 2f;
-                // 基线 .dk 只是一行 flex：字母 + .rail(10px 圆角轨道) + 用量文字，
-                // 没有底也没有投影（dashboard.html:436-456、876、925、974 全文查不到 .dk 的 background）。
-                // 之前自造了一层 22px 圆角渐变条底 + cardShadow，两行磁盘就变成两块浮起来的板。
-                Ui.railTrack(c, DK_X + 29, cy - 5, DK_AREA - 29 - 132, 10);
-            }
-        }
-    }
-
-    private static int coreCols(int n) {
-        return n <= 4 ? 2 : (n <= 12 ? 3 : (n <= 16 ? 4 : 8));
+        iconNote(c, ACT_X, 412);
+        Ui.txtLS(c, "音乐 / 游戏", ACT_X + 17, 419, 13, Ui.mut, Ui.SANS_B, 0.5f);
+        // 右半已改为宠物小剧场，标题、等级徽章与舞台由 Pet.draw 动态绘制（不进铬层）
     }
 
     // ══ 顶栏（竖条与底线在铬层里）════════════════════════
@@ -1112,32 +1130,427 @@ public final class Panel {
 
     // ══ 底栏（卡片框/图标/标题在铬层里）══════════════════
     private void footer(Canvas c, Data d, long now) {
-        // 核心区
-        if (d.coresN > 0) Ui.txtR(c, d.coresN + " 线程", CORE_X + CORE_AREA, 419, 11.5f, Ui.mut, Ui.SANS);
-        cores(c, d, now);
-
-        // 磁盘区
-        if (d.disksN > 0) Ui.txtR(c, d.disksN + " 卷", DK_X + DK_AREA, 419, 11.5f, Ui.mut, Ui.SANS);
-        disks(c, d, now);
+        activity(c, d, now);
+        pet.draw(c, d, now);
     }
 
-    private void cores(Canvas c, Data d, long now) {
-        int n = d.coresN;
-        if (n <= 0) return;
-        int cols = coreCols(n);
-        float cw = (CORE_AREA - (cols - 1) * CORE_GAPX) / cols;
-        for (int k = 0; k < n; k++) {
-            int col = k % cols, row = k / cols;
-            float x = CORE_X + col * (cw + CORE_GAPX);
-            float y = CORE_Y + row * CORE_PITCH;
-            float cy = y + CORE_PITCH / 2f;
-            float v = d.cores[k];
-            core[k].set(Math.max(0, Math.min(100, v)), 250, now);
-            float barX = x + 26, barW = cw - 26 - 40;
-            Ui.railFill(c, barX, cy - 4, barW, 8, core[k].value(now), v);   // 标签与轨道在铬层
-            String sv = Math.round(v) + "%";
-            Ui.txtR(c, sv, x + cw, cy, 12, v > 88 ? Ui.crit : Ui.clay, Ui.SANS_B);
+    /**
+     * 左下角单卡：游戏优先 —— 游戏在跑就只显示游戏卡（即使音乐同时也在放）；没游戏才看音乐。
+     * 卡面带海报 / 封面 + 详细状态；都不在跑时留一句低对比度灰字。
+     */
+    private void activity(Canvas c, Data d, long now) {
+        art.sync(d, now);
+        if (hasMusic(d) && !d.mTitle.equals(Cfg.get().lastMusic)) {
+            Cfg.get().lastMusic = d.mTitle;
+            Cfg.get().save();           // 一首歌只变一次，顺手持久化，重启后仍记得上次歌名
         }
+        boolean ga = hasGame(d), mu = hasMusic(d);
+        shownCard = ga ? 1 : (mu ? 0 : -1);
+
+        if (shownCard < 0) {
+            idleCard(c, d, now);
+            return;
+        }
+
+        if (shownCard == 0) {
+            musicCard(c, d, now);
+            if (d.mPlaying) animating = true;   // 唱片在转，面板要继续排帧
+        } else {
+            lastArtMs = 0;
+            gameCard(c, d, now);
+        }
+    }
+
+    /** 默认态点播放：后台发 play（优先洛雪恢复歌单，退回 SMTC 播放），2.6s 内没响就给提示。 */
+    public void requestIdlePlay(Data d) {
+        long now = System.currentTimeMillis();
+        if (idleWaitUntil > now) return;    // 上一次还在等响应，防连点重复发
+        idleMsgUntil = 0;
+        idleWaitUntil = now + 22000;    // 覆盖播放器冷启动：服务端会自动把洛雪拉起来并开播
+        if (onArtReady != null) onArtReady.run();
+        Bg.run("music-wake", () -> {
+            try {
+                String r = Net.httpPost("/api/music/control", "{\"action\":\"play\"}", 4000);
+                if (r == null || !r.startsWith("200")) {
+                    idleWaitUntil = 0;
+                    idleMsgTitle = "电脑拒绝了请求";
+                    idleMsgSub = "点一下重试，或到音乐页操作";
+                    idleMsgUntil = System.currentTimeMillis() + 3500;
+                    if (onArtReady != null) onArtReady.run();
+                }
+            } catch (Exception e) {
+                idleWaitUntil = 0;
+                idleMsgTitle = "连不上电脑";
+                idleMsgSub = "确认电脑在线后再点一次";
+                idleMsgUntil = System.currentTimeMillis() + 3500;
+                if (onArtReady != null) onArtReady.run();
+            }
+        });
+    }
+
+    private void idleCard(Canvas c, Data d, long now) {
+        if (idleWaitUntil != 0) {
+            if (d.mPlaying) idleWaitUntil = 0;      // 已经开始播了，下一帧自动切成音乐卡
+            else if (now >= idleWaitUntil) {
+                idleWaitUntil = 0;
+                idleMsgTitle = "没能唤起音乐";
+                idleMsgSub = "请手动打开音乐软件后再试";
+                idleMsgUntil = now + 4000;
+            } else {
+                animating = true;   // 等待期间排帧画进度条滑动动画
+            }
+        }
+        boolean wait = idleWaitUntil != 0;
+        boolean msg = !wait && now < idleMsgUntil;
+
+        // ── 左：待机版音乐卡 —— 84×84 柔和圆角方块 + 线条音符 + 右下角播放角标，坐标与 musicCard 对齐 ──
+        float cx = ACT_X + ART_S / 2f, cy = ART_Y + ART_S / 2f;
+        int sv = c.save();
+        if (pressHit == A_IDLE_PLAY) {
+            c.translate(cx, cy);
+            c.scale(0.94f, 0.94f);
+            c.translate(-cx, -cy);
+        }
+        int tileBg = Ui.mix(Ui.track, Ui.acc, 0.12f);
+        Ui.rr(c, ACT_X, ART_Y, ACT_X + ART_S, ART_Y + ART_S, 12, tileBg);
+        Ui.PS.setShader(null);
+        Ui.PS.setStyle(Paint.Style.STROKE);
+        Ui.PS.setColor(Ui.cardBorder);
+        Ui.PS.setStrokeWidth(1f);
+        Ui.R.set(ACT_X + 0.5f, ART_Y + 0.5f, ACT_X + ART_S - 0.5f, ART_Y + ART_S - 0.5f);
+        c.drawRoundRect(Ui.R, 12, 12, Ui.PS);
+
+        // 线条双八分音符（♫），稍微左上移给右下角播放角标让位
+        float ny = cy - 7f;
+        Ui.PS.setColor(Ui.acc);
+        Ui.PS.setStrokeWidth(2.6f);
+        Ui.PS.setStrokeCap(Paint.Cap.ROUND);
+        Ui.PS.setStrokeJoin(Paint.Join.ROUND);
+        c.drawLine(cx - 9, ny - 13, cx + 12, ny - 9, Ui.PS);      // 顶部斜梁
+        c.drawLine(cx - 9, ny - 13, cx - 9, ny + 10, Ui.PS);      // 左符杆
+        c.drawLine(cx + 12, ny - 9, cx + 12, ny + 14, Ui.PS);     // 右符杆
+        Ui.PS.setStrokeWidth(2.4f);
+        Ui.P.setShader(null);
+        Ui.P.setStyle(Paint.Style.FILL);
+        Ui.P.setColor(tileBg);                                    // 符头内填底色，镂空感
+        Ui.PS.setStyle(Paint.Style.STROKE);
+        Ui.R.set(cx - 15f, ny + 5f, cx - 3f, ny + 15f);           // 左符头椭圆
+        c.drawOval(Ui.R, Ui.P); c.drawOval(Ui.R, Ui.PS);
+        Ui.R.set(cx + 6f, ny + 9f, cx + 18f, ny + 19f);           // 右符头椭圆
+        c.drawOval(Ui.R, Ui.P); c.drawOval(Ui.R, Ui.PS);
+        Ui.PS.setStrokeCap(Paint.Cap.BUTT);
+
+        // 右下角内置迷你播放角标（完整收在方块内，不蹭旁边文字）
+        float bx = ACT_X + ART_S - 16f, by = ART_Y + ART_S - 16f;
+        Ui.P.setColor(tileBg);
+        c.drawCircle(bx, by, 12.5f, Ui.P);
+        Ui.P.setColor(Ui.acc);
+        c.drawCircle(bx, by, 10.5f, Ui.P);
+        Ui.P.setColor(0xFFFFFFFF);
+        Ui.PATH.reset();
+        Ui.PATH.moveTo(bx - 2.2f, by - 4.4f);
+        Ui.PATH.lineTo(bx + 4.8f, by);
+        Ui.PATH.lineTo(bx - 2.2f, by + 4.4f);
+        Ui.PATH.close();
+        c.drawPath(Ui.PATH, Ui.P);
+        c.restoreToCount(sv);
+
+        float tw = INFO_R - INFO_X;   // 162
+        String l1, l2, hintL, hintR;
+        int l1c = Ui.ink, l2c = Ui.subC, hintRc = Ui.acc;
+        if (wait) {
+            // 前 2.6s 显示普通唤醒；之后还没响说明电脑端在自动拉起音乐软件
+            boolean launching = idleWaitUntil - now < 19400;
+            l1 = launching ? "正在启动洛雪音乐…" : "正在唤醒音乐…";
+            l1c = Ui.acc;
+            l2 = launching ? "正在自动拉起并播放，稍候" : "已发送播放指令，等待响应";
+            hintL = "开播后自动进入音乐页";
+            hintR = "请稍候";
+        } else if (msg) {
+            l1 = idleMsgTitle;
+            l1c = Ui.crit;
+            l2 = idleMsgSub;
+            l2c = Ui.mut;
+            hintL = "点左侧区域重新播放";
+            hintR = "▶ 重试";
+        } else {
+            String lt = Cfg.get().lastMusic == null ? "" : Cfg.get().lastMusic.trim();
+            l1 = lt.isEmpty() ? "点击播放音乐" : "继续播放音乐";
+            l2 = lt.isEmpty() ? "上次暂无播放记录" : "上次：" + lt;
+            hintL = "点一下直接播放音乐";
+            hintR = "▶ 播放";
+        }
+        Ui.txtL(c, Ui.ellipsize(l1, tw, 14.5f, Ui.SANS_B), INFO_X, 445, 14.5f, l1c, Ui.SANS_B);
+        Ui.txtL(c, Ui.ellipsize(l2, tw, 11.5f, Ui.SANS), INFO_X, 467, 11.5f, l2c, Ui.SANS);
+
+        Ui.railTrack(c, INFO_X, 483, tw, MUS_BAR_H);
+        if (wait) {
+            // 不定进度条：一段绿色胶囊在轨道内来回滑动，表示正在拉起播放器
+            float t = (now % 1400) / 1400f;
+            float u = t < 0.5f ? t * 2f : (1f - t) * 2f;
+            float segW = 52f, segX = INFO_X + u * (tw - segW);
+            Ui.rr(c, segX, 483, segX + segW, 483 + MUS_BAR_H, MUS_BAR_H / 2f, Ui.acc);
+        }
+        Ui.txtL(c, Ui.ellipsize(hintL, tw - 48, 10.5f, Ui.SANS), INFO_X, 505, 10.5f, Ui.mut, Ui.SANS);
+        Ui.txtR(c, hintR, INFO_R, 505, 10.5f, hintRc, Ui.SANS_B);
+
+        // ── 右：竖线 + 「任务管理」「窗口镜像」两枚图标 ──
+        Ui.vline(c, IDLE_DIV_X, 436, 516, Ui.cardBorder, 1);
+        float span = ACT_R - IDLE_DIV_X;
+        idleIconBtn(c, IDLE_DIV_X + span * 0.25f, A_IDLE_PROCS, false);
+        idleIconBtn(c, IDLE_DIV_X + span * 0.75f, A_IDLE_MIRROR, true);
+    }
+
+    private void idleIconBtn(Canvas c, float icx, int action, boolean mirror) {
+        boolean down = pressHit == action;
+        Ui.rr(c, icx - 24, 438, icx + 24, 478, 10,
+                down ? Ui.mix(Ui.track, Ui.acc, 0.3f) : Ui.track);
+        Ui.txtC(c, mirror ? "窗口镜像" : "任务管理", icx, 495, 11, down ? Ui.acc : Ui.subC, Ui.SANS);
+
+        Ui.P.setShader(null);
+        Ui.P.setStyle(Paint.Style.FILL);
+        Ui.P.setColor(Ui.ink);
+        Ui.PS.setColor(Ui.ink);
+        if (mirror) {
+            // 显示器外框 + 内嵌小窗（表示把窗口投到副屏）+ 底座
+            Ui.PS.setStyle(Paint.Style.STROKE);
+            Ui.PS.setStrokeWidth(1.8f);
+            Ui.R.set(icx - 12, 447, icx + 12, 463);
+            c.drawRoundRect(Ui.R, 3, 3, Ui.PS);
+            Ui.P.setColor(Ui.acc);
+            Ui.R.set(icx - 8, 451, icx - 1, 459);
+            c.drawRoundRect(Ui.R, 1, 1, Ui.P);
+            Ui.line(c, icx, 463, icx, 467, Ui.ink, 1.8f);
+            Ui.line(c, icx - 6, 467, icx + 6, 467, Ui.ink, 1.8f);
+        } else {
+            // 进程列表：左侧圆点 + 右侧长短不一的横条
+            Ui.line(c, icx - 4, 451, icx + 11, 451, Ui.ink, 2.2f);
+            Ui.line(c, icx - 4, 458, icx + 6, 458, Ui.ink, 2.2f);
+            Ui.line(c, icx - 4, 465, icx + 9, 465, Ui.ink, 2.2f);
+            c.drawCircle(icx - 9, 451, 1.8f, Ui.P);
+            c.drawCircle(icx - 9, 458, 1.8f, Ui.P);
+            c.drawCircle(icx - 9, 465, 1.8f, Ui.P);
+        }
+        Ui.PS.setStyle(Paint.Style.STROKE);
+    }
+
+    private void musicCard(Canvas c, Data d, long now) {
+        if (d.mPlaying) {
+            float dt = lastArtMs == 0 ? 0f : (now - lastArtMs) / 1000f;
+            if (dt > 0.25f) dt = 0.25f;
+            artRot = (artRot + dt * 20f) % 360f;
+        }
+        lastArtMs = now;
+        discBox(c, art.art(d), artRot);
+
+        // 左栏：歌名 / 歌手 / 状态 / 进度
+        String title = Ui.ellipsize(d.mTitle, INFO_R - INFO_X, 14.5f, Ui.SANS_B);
+        Ui.txtL(c, title, INFO_X, 445, 14.5f, Ui.ink, Ui.SANS_B);
+        String artist = Ui.ellipsize(d.mArtist == null ? "" : d.mArtist, 108, 11.5f, Ui.SANS);
+        Ui.txtL(c, artist, INFO_X, 467, 11.5f, Ui.subC, Ui.SANS);
+        Ui.txtR(c, d.mPlaying ? "播放中" : "已暂停", INFO_R, 467, 10.5f,
+                d.mPlaying ? Ui.acc : Ui.mut, Ui.SANS);
+        double pos = d.musicPos(), dur = d.mDur;
+        int pct = dur > 0 ? (int) Math.max(0, Math.min(100, pos / dur * 100)) : 0;
+        float barW = INFO_R - INFO_X;
+        Ui.railTrack(c, INFO_X, 483, barW, MUS_BAR_H);
+        if (pct > 0) {
+            Ui.rr(c, INFO_X, 483, INFO_X + Math.max(2f, barW * pct / 100f), 483 + MUS_BAR_H,
+                    MUS_BAR_H / 2f, Ui.acc);
+        }
+        Ui.txtL(c, MusicTw.fmtT(pos) + " / " + MusicTw.fmtT(dur), INFO_X, 505, 10.5f, Ui.mut, Ui.SANS);
+        Ui.txtR(c, pct + "%", INFO_R, 505, 10.5f, Ui.mut, Ui.SANS_B);
+
+        // 右栏：当前歌词 + 下一句，填满卡片右侧
+        Ui.vline(c, (INFO_R + LYR_X) / 2f, 436, 516, Ui.cardBorder, 1);
+        Ui.txtL(c, "歌词", LYR_X, 442, 10.5f, Ui.subC, Ui.SANS);
+        Ui.txtR(c, Cfg.get().kar ? "逐字" : "行级", LYR_R, 442, 10.5f, Ui.mut, Ui.SANS);
+        String cur = lyricLine == null ? "" : lyricLine.trim();
+        String nxt = lyricNext == null ? "" : lyricNext.trim();
+        float lw = LYR_R - LYR_X;
+        Ui.rect(c, LYR_X, 461, LYR_X + 2.5f, 481, cur.isEmpty() ? Ui.track : Ui.acc);
+        Ui.txtL(c, Ui.ellipsize(cur.isEmpty() ? "等待歌词…" : cur, lw - 8, 12.5f, Ui.SANS_M),
+                LYR_X + 8, 471, 12.5f, cur.isEmpty() ? Ui.subC : Ui.ink, Ui.SANS_M);
+        if (!nxt.isEmpty()) {
+            Ui.txtL(c, Ui.ellipsize(nxt, lw, 11, Ui.SANS), LYR_X, 497, 11, Ui.subC, Ui.SANS);
+        }
+    }
+
+    private void gameCard(Canvas c, Data d, long now) {
+        artBox(c, art.wall(), false);
+        float rx = INFO_R;
+        String name = Ui.ellipsize(d.gameName, rx - INFO_X, 14, Ui.SANS_B);
+        Ui.txtL(c, name, INFO_X, 445, 14, Ui.ink, Ui.SANS_B);
+        Ui.txtR(c, "游戏中", rx, 445, 10.5f, Ui.acc, Ui.SANS);
+
+        int fpsCol = d.fps < 35 ? Ui.GAME_FPS_BAD : (d.fps < 60 ? Ui.GAME_FPS_WARN : Ui.GAME_FPS_GOOD);
+        String fps = d.hasFps ? String.valueOf(Math.round(d.fps)) : "--";
+        Ui.txtL(c, fps, INFO_X, 469, 18, fpsCol, Ui.SANS_B);
+        float fw = Ui.width(fps, 18, Ui.SANS_B, 0);
+        Ui.txtL(c, "FPS", INFO_X + fw + 4, 471, 9.5f, Ui.mut, Ui.SANS_B);
+        String low = !Double.isNaN(d.fps1low) ? String.valueOf(Math.round(d.fps1low)) : "--";
+        Ui.txtR(c, "低 " + low, rx, 470, 10.5f, Ui.mut, Ui.SANS);
+
+        String ft = !Double.isNaN(d.frameMs) ? f1(d.frameMs) + "ms" : "--";
+        String dur = d.gameStart > 0 ? Game.dur(now / 1000.0 - d.gameStart) : "--";
+        Ui.txtL(c, ft + " · " + dur, INFO_X, 492, 10.5f, Ui.mut, Ui.SANS);
+
+        String cpu = !Double.isNaN(d.cpu) ? Math.round(d.cpu) + "%" : "--";
+        String gpu = !Double.isNaN(d.gpuLoad) ? Math.round(d.gpuLoad) + "%" : "--";
+        Ui.txtL(c, "CPU " + cpu + " · GPU " + gpu, INFO_X, 510, 10, Ui.subC, Ui.SANS);
+
+        waveBox(c, d);
+    }
+
+    /** 右侧帧率波浪：带 FPS 纵轴刻度（满量程/半量程/0）和 60 秒横轴时间刻度，缺测处断口。 */
+    private void waveBox(Canvas c, Data d) {
+        Ui.vline(c, (INFO_R + LYR_X) / 2f, 436, 516, Ui.cardBorder, 1);
+        Ui.txtL(c, "帧率曲线", LYR_X, 442, 10.5f, Ui.subC, Ui.SANS);
+        Ui.txtR(c, "FPS", LYR_R, 442, 10, Ui.mut, Ui.MONO);
+
+        // 左侧留数值轴标签槽，底部留时间刻度行，绘图区夹在中间
+        float x0 = LYR_X + 25, x1 = LYR_R;          // 绘图区 335..475
+        float yTop = 455, yBot = 498;               // 顶线 = 满量程，底线 = 0
+        float midX = (x0 + x1) / 2f, midY = (yTop + yBot) / 2f;
+
+        float mx = 0;
+        for (int i = 0; i < waveN; i++) if (wave[i] > mx) mx = wave[i];
+        float range = Math.max(90, (float) Math.ceil(mx * 1.08f / 60f) * 60f);
+
+        // 横向参考线：满量程 / 半量程 / 0 基线，以及 30 秒竖向参考线
+        Ui.hline(c, x0, x1, yTop, Ui.track, 1);
+        Ui.hline(c, x0, x1, midY, Ui.track, 1);
+        Ui.hline(c, x0, x1, yBot, Ui.cardBorder, 1);
+        Ui.vline(c, midX, yTop, yBot, Ui.track, 1);
+
+        // 纵轴刻度数值（右对齐贴数值槽，cy 与各自参考线对齐）
+        Ui.txtR(c, String.valueOf((int) Math.round(range)), x0 - 4, yTop, 8.5f, Ui.subC, Ui.MONO);
+        Ui.txtR(c, String.valueOf((int) Math.round(range / 2f)), x0 - 4, midY, 8.5f, Ui.mut, Ui.MONO);
+        Ui.txtR(c, "0", x0 - 4, yBot, 8.5f, Ui.mut, Ui.MONO);
+
+        // 横轴基线小刻度 + 时间标签
+        Ui.vline(c, x0, yBot, yBot + 3, Ui.cardBorder, 1);
+        Ui.vline(c, midX, yBot, yBot + 3, Ui.cardBorder, 1);
+        Ui.vline(c, x1, yBot, yBot + 3, Ui.cardBorder, 1);
+        Ui.txtL(c, "60秒前", x0, 511.5f, 8.5f, Ui.mut, Ui.SANS);
+        Ui.txtC(c, "30秒前", midX, 511.5f, 8.5f, Ui.mut, Ui.SANS);
+        Ui.txtR(c, "现在", x1, 511.5f, 8.5f, Ui.mut, Ui.SANS);
+
+        if (waveN <= 0) return;
+        float w = x1 - x0, h = yBot - yTop;
+        float step = w / 59f;
+        float shift = waveShiftOut[0];
+
+        int m = 0;
+        for (int i = 0; i < waveN; i++) {
+            float v = wave[i];
+            if (!(v > 0)) continue;
+            wx[m] = x0 + (59 - (waveN - 1 - i)) * step - shift * step;
+            wy[m] = yBot - Math.min(1, v / range) * h;
+            m++;
+        }
+        if (m == 0) return;
+
+        int sv = c.save();
+        c.clipRect(x0, yTop - 2, x1 + 2, yBot);
+        Ui.P.setShader(null);
+        Ui.PS.setShader(null);
+        int segStart = 0;
+        for (int i = 1; i <= m; i++) {
+            if (i == m || wx[i] - wx[i - 1] > step * 1.6f) {
+                drawWaveSeg(c, segStart, i, yBot);
+                segStart = i;
+            }
+        }
+        // 最新值端点圆点
+        Ui.P.setColor(Ui.acc);
+        Ui.P.setStyle(Paint.Style.FILL);
+        c.drawCircle(wx[m - 1], wy[m - 1], 2.4f, Ui.P);
+        c.restoreToCount(sv);
+    }
+
+    private void drawWaveSeg(Canvas c, int from, int to, float baseY) {
+        if (to - from < 1) return;
+        float xL = wx[to - 1], yL = wy[to - 1];
+        Ui.P.setColor((0x2E << 24) | (Ui.acc & 0xFFFFFF));
+        Ui.P.setStyle(Paint.Style.FILL);
+        fillPath.reset();
+        fillPath.moveTo(wx[from], baseY);
+        for (int i = from; i < to; i++) fillPath.lineTo(wx[i], wy[i]);
+        fillPath.lineTo(xL, baseY);
+        fillPath.close();
+        c.drawPath(fillPath, Ui.P);
+
+        if (to - from >= 2) {
+            Ui.P.setColor(Ui.acc);
+            Ui.P.setStyle(Paint.Style.STROKE);
+            Ui.P.setStrokeWidth(1.6f);
+            wavePath.reset();
+            wavePath.moveTo(wx[from], wy[from]);
+            for (int i = from + 1; i < to; i++) wavePath.lineTo(wx[i], wy[i]);
+            c.drawPath(wavePath, Ui.P);
+        }
+        Ui.P.setStyle(Paint.Style.FILL);
+    }
+
+    /** 圆角缩略图框：有图就居中裁剪铺满，没图给同色占位图标，绝不贴上一首/上一局的图。 */
+    private void artBox(Canvas c, Bitmap bm, boolean isMusic) {
+        int sv = c.save();
+        Ui.PATH.reset();
+        Ui.PATH.addRoundRect(ACT_X, ART_Y, ACT_X + ART_S, ART_Y + ART_S, 9, 9, Path.Direction.CW);
+        c.clipPath(Ui.PATH);
+        if (bm != null && bm.getWidth() > 0 && bm.getHeight() > 0) {
+            float sr = Math.max(ART_S / bm.getWidth(), ART_S / bm.getHeight());
+            float dw = bm.getWidth() * sr, dh = bm.getHeight() * sr;
+            Ui.R.set(ACT_X + (ART_S - dw) / 2f, ART_Y + (ART_S - dh) / 2f,
+                    ACT_X + (ART_S + dw) / 2f, ART_Y + (ART_S + dh) / 2f);
+            c.drawBitmap(bm, null, Ui.R, Ui.PBLIT);
+        } else {
+            Ui.rect(c, ACT_X, ART_Y, ACT_X + ART_S, ART_Y + ART_S, Ui.track);
+            if (isMusic) iconNote(c, ACT_X + 36, ART_Y + 34);
+            else iconPad(c, ACT_X + 35, ART_Y + 35);
+        }
+        c.restoreToCount(sv);
+        Ui.rrs(c, ACT_X + 0.5f, ART_Y + 0.5f, ACT_X + ART_S - 0.5f, ART_Y + ART_S - 0.5f,
+                9, Ui.cardBorder, 1);
+    }
+
+    /** 黑胶唱片：深色盘面 + 同心纹 + 内圈随播放旋转的封面标签 + 中心孔。 */
+    private void discBox(Canvas c, Bitmap bm, float rot) {
+        float cx = ACT_X + ART_S / 2f, cy = ART_Y + ART_S / 2f, R = ART_S / 2f;
+        float labelR = R * 0.64f;
+
+        Ui.P.setShader(null);
+        Ui.P.setStyle(Paint.Style.FILL);
+        Ui.P.setColor(Ui.dark ? 0xFF121715 : 0xFF232826);
+        c.drawCircle(cx, cy, R, Ui.P);
+
+        Ui.PS.setShader(null);
+        Ui.PS.setColor(0x1AFFFFFF);
+        Ui.PS.setStyle(Paint.Style.STROKE);
+        Ui.PS.setStrokeWidth(1f);
+        for (int i = 0; i < 4; i++) c.drawCircle(cx, cy, R * 0.79f + i * 3.6f, Ui.PS);
+
+        int sv = c.save();
+        c.rotate(rot, cx, cy);
+        Ui.PATH.reset();
+        Ui.PATH.addCircle(cx, cy, labelR, Path.Direction.CW);
+        c.clipPath(Ui.PATH);
+        if (bm != null && bm.getWidth() > 0 && bm.getHeight() > 0) {
+            float side = labelR * 2.12f;
+            Ui.R.set(cx - side / 2f, cy - side / 2f, cx + side / 2f, cy + side / 2f);
+            c.drawBitmap(bm, null, Ui.R, Ui.PBLIT);
+        } else {
+            Ui.P.setColor(Ui.acc);
+            c.drawCircle(cx, cy, labelR, Ui.P);
+        }
+        c.restoreToCount(sv);
+
+        Ui.P.setColor(Ui.cardBg);
+        c.drawCircle(cx, cy, 4.2f, Ui.P);
+        Ui.PS.setColor(Ui.cardBorder);
+        Ui.PS.setStrokeWidth(1f);
+        c.drawCircle(cx, cy, R - 0.5f, Ui.PS);
     }
 
     /**
@@ -1216,18 +1629,37 @@ public final class Panel {
         c.drawPath(Ui.PATH, Ui.PS);
     }
 
-    private void iconCores(Canvas c, float x, float y) {
+    /** 卡片标题左侧的小音符图标（替代原「核心负载」四格图标）。 */
+    private void iconNote(Canvas c, float x, float y) {
         Ui.PS.setShader(null);
         Ui.PS.setColor(Ui.mut);
         Ui.PS.setStyle(Paint.Style.STROKE);
         Ui.PS.setStrokeWidth(1.1f);
-        float s = 4.6f;
-        for (int i = 0; i < 4; i++) {
-            float px = x + (i % 2) * (s + 1.9f);
-            float py = y + 3 + (i / 2) * (s + 1.9f);
-            Ui.R.set(px, py, px + s, py + s);
-            c.drawRoundRect(Ui.R, 1.2f, 1.2f, Ui.PS);
-        }
+        Ui.PS.setStrokeCap(Paint.Cap.ROUND);
+        c.drawLine(x + 9, y + 1.5f, x + 9, y + 10.5f, Ui.PS);
+        c.drawLine(x + 3, y + 10.5f, x + 9, y + 9, Ui.PS);
+        Ui.P.setShader(null);
+        Ui.P.setColor(Ui.mut);
+        Ui.P.setStyle(Paint.Style.FILL);
+        c.drawCircle(x + 2.3f, y + 11, 2.2f, Ui.P);
+        c.drawCircle(x + 8.3f, y + 9.5f, 2.2f, Ui.P);
+        Ui.PS.setStrokeCap(Paint.Cap.BUTT);
+    }
+
+    /** 游戏海报未就位时的手柄占位图标（纯绘制，不依赖字体特殊符号）。 */
+    private void iconPad(Canvas c, float x, float y) {
+        Ui.PS.setShader(null);
+        Ui.PS.setColor(Ui.mut);
+        Ui.PS.setStyle(Paint.Style.STROKE);
+        Ui.PS.setStrokeWidth(1.2f);
+        Ui.R.set(x, y + 2, x + 14, y + 10);
+        c.drawRoundRect(Ui.R, 4, 4, Ui.PS);
+        c.drawLine(x + 3, y + 6, x + 6, y + 6, Ui.PS);
+        c.drawLine(x + 4.5f, y + 4.5f, x + 4.5f, y + 7.5f, Ui.PS);
+        Ui.P.setShader(null);
+        Ui.P.setColor(Ui.mut);
+        c.drawCircle(x + 10.2f, y + 5.3f, 0.9f, Ui.P);
+        c.drawCircle(x + 12f, y + 7f, 0.9f, Ui.P);
     }
 
     private void iconDisk(Canvas c, float x, float y) {

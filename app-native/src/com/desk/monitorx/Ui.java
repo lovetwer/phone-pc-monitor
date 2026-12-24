@@ -339,6 +339,7 @@ public final class Ui {
 
     public static void rrs(Canvas c, float l, float t, float r, float b, float rad, int color, float strokeW) {
         PS.setShader(null);
+        PS.setStyle(Paint.Style.STROKE);     // 共享 PS 可能被别处设成 FILL，必须自设样式，否则描边变整块填充
         PS.setColor(color);
         PS.setStrokeWidth(strokeW);
         R.set(l, t, r, b);
@@ -347,6 +348,7 @@ public final class Ui {
 
     public static void line(Canvas c, float x1, float y1, float x2, float y2, int color, float w) {
         PS.setShader(null);
+        PS.setStyle(Paint.Style.STROKE);
         PS.setColor(color);
         PS.setStrokeWidth(w);
         PS.setStrokeCap(Paint.Cap.ROUND);

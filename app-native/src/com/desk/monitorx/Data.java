@@ -70,6 +70,19 @@ public final class Data {
     /** 最近一次 12fps 轻帧到达的时刻；整包里的 spec 只在它过期后才采信。 */
     private volatile long specLightAt = 0;
 
+    // ── 电脑消息/事件（右下角宠物剧场收信互动用）──
+    public volatile long notifySeq = 0;
+    public volatile long notifyEventAt = 0;      // 本次会话内新收到消息的本机毫秒时刻（0 = 无新事件）
+    public volatile String notifyApp = "", notifyTitle = "", notifyBody = "", notifyKind = "";
+    private boolean notifyInited = false;
+    private long lastNotifySeq = 0;
+
+    // 电脑端遥控副屏宠物（喂食/玩耍/摸头/降温/换形象），立即下发不占消息队列
+    public volatile long petCmdEventAt = 0;
+    public volatile String petCmdAction = "", petCmdArg = "";
+    private boolean petCmdInited = false;
+    private long lastPetCmdSeq = 0;
+
     public volatile long ver = 0;
     /** 服务端下发的 ws 端口（契约 ws_port）：与本机不一致时纠偏，下一次重连生效。 */
     public volatile int wsPort = 0;
@@ -123,6 +136,33 @@ public final class Data {
             uptimeS = d.optLong("uptime_s", uptimeS);
             String h = d.optString("hostname", null);
             if (h != null && !h.isEmpty()) hostname = h;
+
+            // 消息事件：首次整包只同步 seq 基准（避免一打开就把历史消息当新信弹），之后 seq 变了才算新消息
+            long ns = d.optLong("notify_seq", 0);
+            if (!notifyInited) {
+                notifyInited = true;
+                lastNotifySeq = ns;
+                notifySeq = ns;
+            } else if (ns != lastNotifySeq) {
+                lastNotifySeq = ns;
+                notifySeq = ns;
+                notifyApp = d.optString("notify_app", "");
+                notifyTitle = d.optString("notify_title", "");
+                notifyBody = d.optString("notify_body", "");
+                notifyKind = d.optString("notify_kind", "");
+                notifyEventAt = System.currentTimeMillis();
+            }
+
+            long ps = d.optLong("pet_cmd_seq", 0);
+            if (!petCmdInited) {
+                petCmdInited = true;
+                lastPetCmdSeq = ps;
+            } else if (ps != lastPetCmdSeq) {
+                lastPetCmdSeq = ps;
+                petCmdAction = d.optString("pet_cmd_action", "");
+                petCmdArg = d.optString("pet_cmd_arg", "");
+                petCmdEventAt = System.currentTimeMillis();
+            }
 
             JSONObject fans = d.optJSONObject("fans");
             hasFan = false;
@@ -237,10 +277,11 @@ public final class Data {
         }
     }
 
-    /** 轻帧 {"spec":[...]} —— 12 fps，只更新频谱。 */
+    /** 轻帧 {"spec":[...],"mic_lvl":N} —— 12 fps，频谱 + 麦克风电平。 */
     public void parseSpec(String json) {
         try {
             JSONObject d = new JSONObject(json);
+            if (d.has("mic_lvl")) micLevel = d.optDouble("mic_lvl", micLevel);
             JSONArray sp = d.optJSONArray("spec");
             if (sp == null) return;
             int n = Math.min(sp.length(), spec.length);

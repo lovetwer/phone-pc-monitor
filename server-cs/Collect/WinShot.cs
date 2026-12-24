@@ -6,15 +6,16 @@ using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using MonitorX.Core;
 
 namespace MonitorX.Collect;
 
 /// <summary>
 /// 窗口镜像：列可见顶层窗口 + 抓窗口画面转 JPEG（手机 Mirror 页轮询拉图）。
 ///
-/// 抓图走 PrintWindow(PW_RENDERFULLCONTENT)：对 GPU 加速窗口（浏览器/播放器/游戏）
-/// 也能出图，而且不带遮挡物；少数窗口不认 PrintWindow（返回 false 或纯黑），
-/// 回退 CopyFromScreen 按窗口矩形抓屏（窗口被别的窗口挡住时会带遮挡物，但至少有图）。
+/// 抓图策略：默认走 WGC（Windows Graphics Capture，直接读 DWM 合成的窗口表面），
+/// 不调 PrintWindow（高频 PrintWindow 会让物理屏闪），也不怕窗口被遮挡或在屏幕外。
+/// 最小化窗口通过屏外租赁临时恢复并挪到屏幕外后，同样用 WGC 抓图；WGC 失败时才回退屏幕拷贝（仅可见窗口）。
 /// </summary>
 public static class WinShot
 {
@@ -23,6 +24,14 @@ public static class WinShot
     const uint PW_RENDERFULLCONTENT = 2;
     const int DWMWA_CLOAKED = 14;
     const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
+
+    const int SW_MINIMIZE = 6;
+    const int SW_SHOWNOACTIVATE = 4;
+    const int SW_SHOWMAXIMIZED = 3;
+    const uint SWP_NOZORDER = 0x4;
+    const uint SWP_NOACTIVATE = 0x10;
+    const uint SWP_SHOWWINDOW = 0x40;
+    const uint SWP_NOREDRAW = 0x8;
 
     delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
 
@@ -36,15 +45,173 @@ public static class WinShot
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int idx);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hWnd, int cmd);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT wp);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int idx);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out int val, int size);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out RECT val, int size);
 
     [StructLayout(LayoutKind.Sequential)]
     struct RECT { public int L, T, R, B; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct POINT { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct WINDOWPLACEMENT
+    {
+        public int length, flags, showCmd;
+        public POINT ptMin, ptMax;
+        public RECT rcNormal;
+    }
+
+    // ── 最小化窗口的临时租赁：恢复成屏外窗口才能拿到画面 ──
+    // PrintWindow 对最小化窗口只返回黑图；把窗口恢复但不激活并挪到屏幕外，
+    // 它就会正常渲染，抓完在手机端停止请求 2.5 秒后放回原位并重新最小化。
+    sealed class Lease
+    {
+        public long At;
+        public RECT Normal;
+        public bool Max;
+    }
+
+    static readonly Dictionary<long, Lease> leases = new();
+    static readonly object LeaseGate = new();
+    static readonly System.Threading.Timer leaseTimer = new(CleanLeases, null, 1000, 250);
+
+    static WinShot()
+    {
+        // 正常退出时把租赁中的窗口还回去；进程被强杀时靠下次启动的 RecoverStranded 兜底
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            List<KeyValuePair<long, Lease>> all;
+            lock (LeaseGate) { all = new(leases); leases.Clear(); }
+            foreach (var kv in all) ToMinimized((IntPtr)kv.Key, kv.Value);
+        };
+    }
+
+    /// <summary>启动时清理上次运行留在屏幕外的窗口。
+    /// 进程被强杀会丢掉租赁记录，窗口就永远卡在屏幕外（点任务栏也看不到），必须救回来。</summary>
+    public static void RecoverStranded()
+    {
+        int sw = GetSystemMetrics(0), sh = GetSystemMetrics(1);
+        if (sw <= 0 || sh <= 0) return;
+        EnumWindows((h, _) =>
+        {
+            if (!IsWindowVisible(h) || IsIconic(h)) return true;
+            if (!GetWindowRect(h, out var r)) return true;
+            if (r.L > -5000 && r.T > -5000) return true;
+            int w = r.R - r.L, hh = r.B - r.T;
+            if (w <= 0 || hh <= 0) return true;
+            int x = Math.Max(0, (sw - w) / 2), y = Math.Max(0, (sh - hh) / 2);
+            SetWindowPos(h, IntPtr.Zero, x, y, w, hh, SWP_NOZORDER | SWP_NOACTIVATE);
+            Log.Info($"归还屏幕外窗口 {w}x{hh}");
+            return true;
+        }, IntPtr.Zero);
+    }
+
+    static bool IsForeground(IntPtr h)
+    {
+        var fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero) return false;
+        return fg == h || GetAncestor(fg, 2) == h;   // GA_ROOT：模态对话框也算
+    }
+
+    static bool IsOffscreen(IntPtr h)
+    {
+        if (!GetWindowRect(h, out var r)) return false;
+        return r.L < -5000;
+    }
+
+    static void CleanLeases(object? _)
+    {
+        var done = new List<Lease>();
+        var hs = new List<IntPtr>();
+        long now = Environment.TickCount64;
+        lock (LeaseGate)
+        {
+            foreach (var kv in leases)
+            {
+                var h = (IntPtr)kv.Key;
+                // 用户自己把窗口调出来（前台）、窗口关了、手机端停了：都归还
+                if (!IsWindow(h) || IsForeground(h) || now - kv.Value.At > 2500)
+                {
+                    done.Add(kv.Value);
+                    hs.Add(h);
+                }
+            }
+            for (int i = 0; i < hs.Count; i++) leases.Remove((long)hs[i]);
+        }
+        for (int i = 0; i < hs.Count; i++)
+        {
+            var h = hs[i];
+            if (!IsWindow(h)) continue;
+            if (IsForeground(h)) { ToVisible(h, done[i], true); continue; }
+            if (!IsIconic(h) && !IsOffscreen(h)) continue;   // 用户已经把它放回屏幕里用了，别动
+            ToMinimized(h, done[i]);
+        }
+    }
+
+    /// <summary>把窗口放回原来的位置；maximize 时恢复原来的最大化状态。</summary>
+    static void ToVisible(IntPtr h, Lease l, bool maximize)
+    {
+        var r = l.Normal;
+        SetWindowPos(h, IntPtr.Zero, r.L, r.T, r.R - r.L, r.B - r.T, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (maximize && l.Max) ShowWindow(h, SW_SHOWMAXIMIZED);
+    }
+
+    static void ToMinimized(IntPtr h, Lease l)
+    {
+        if (!IsWindow(h)) return;
+        var r = l.Normal;
+        // 先把还原位置放回原处，再最小化；否则用户下次从任务栏恢复时窗口会跑到屏幕外
+        SetWindowPos(h, IntPtr.Zero, r.L, r.T, r.R - r.L, r.B - r.T,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+        if (!IsIconic(h)) ShowWindow(h, SW_MINIMIZE);
+    }
+
+    static bool EnsureOffscreen(IntPtr h)
+    {
+        var wp = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+        if (!GetWindowPlacement(h, ref wp)) return false;
+        var r = wp.rcNormal;
+        int w = r.R - r.L, hh = r.B - r.T;
+        if (w <= 0 || hh <= 0) return false;
+
+        bool show;
+        lock (LeaseGate)
+        {
+            if (leases.TryGetValue((long)h, out var l))
+            {
+                l.At = Environment.TickCount64;
+                // 租赁中又被用户最小化了：重新挪出去
+                show = IsIconic(h) || !IsOffscreen(h);
+            }
+            else
+            {
+                leases[(long)h] = new Lease
+                {
+                    At = Environment.TickCount64, Normal = r, Max = wp.showCmd == SW_SHOWMAXIMIZED
+                };
+                show = true;
+            }
+        }
+        if (show)
+        {
+            ShowWindow(h, SW_SHOWNOACTIVATE);
+            SetWindowPos(h, IntPtr.Zero, -24000, -24000, w, hh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            System.Threading.Thread.Sleep(120);   // 让窗口先画出来，否则第一帧是黑的
+        }
+        return true;
+    }
+
     // ── 窗口列表 ──
 
-    /// <summary>可见顶层窗口快照：Z 序在前的排前（EnumWindows 本身就是 Z 序）。</summary>
+    /// <summary>可见顶层窗口快照：Z 序在前的排前（EnumWindows 本身就是 Z 序）。
+    /// 最小化窗口也列出来 —— 选中后走屏外租赁抓图，手机上照样能看。</summary>
     public static string ListJson()
     {
         var sb = new StringBuilder(2048);
@@ -53,7 +220,7 @@ public static class WinShot
         uint me = (uint)Environment.ProcessId;
         EnumWindows((h, _) =>
         {
-            if (!IsWindowVisible(h) || IsIconic(h)) return true;
+            if (!IsWindowVisible(h)) return true;
             if ((GetWindowLong(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0) return true;
             GetWindowThreadProcessId(h, out uint pid);
             if (pid == me) return true;
@@ -82,6 +249,8 @@ public static class WinShot
     static byte[]? cache;
     static long cacheH, cacheAt;
 
+    public static bool Exists(long hwnd) => IsWindow((IntPtr)hwnd);
+
     /// <summary>抓窗口画面，等比缩到宽 ≤ targetW 的 JPEG。窗口没了返回 null。
     /// useCache=false 给串流用：每帧都要新图，不能吃 120ms 内的缓存。</summary>
     public static byte[]? Shot(long hwnd, int targetW, bool useCache = true)
@@ -96,46 +265,73 @@ public static class WinShot
         }
 
         var h = (IntPtr)hwnd;
-        if (!IsWindow(h) || IsIconic(h)) return null;
-        // 取矩形优先 DWM 的真实可见边界：GetWindowRect 在最大化窗口上返回的是伸出
-        // 屏幕的矩形（四周各多出一圈边框），回退 CopyFromScreen 时左上角就缺一块。
-        RECT r = default;
-        bool have = false;
-        if (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT fr, Marshal.SizeOf<RECT>()) == 0)
+        if (!IsWindow(h)) return null;
+        // 用户自己把窗口调回前台：立刻归还位置，不能让它卡在屏幕外或反复闪
+        bool leased;
+        lock (LeaseGate) leased = leases.ContainsKey(hwnd);
+        if (leased && IsForeground(h))
         {
-            r = fr;
-            have = r.R > r.L && r.B > r.T;
+            Lease? l = null;
+            lock (LeaseGate)
+                if (leases.TryGetValue(hwnd, out var x)) { leases.Remove(hwnd); l = x; }
+            if (l is not null) ToVisible(h, l, true);
+            leased = false;
         }
-        if (!have && !GetWindowRect(h, out r)) return null;
-        int w = r.R - r.L, hh = r.B - r.T;
-        if (w <= 0 || hh <= 0 || w > 8192 || hh > 8192) return null;
+        // 最小化或正在租赁中：确保租赁有效并续期（旧版只在 IsIconic 为 true 时续租，
+        // 窗口恢复后 IsIconic 变 false → 2.5s 后又被最小化 → 下一帧又恢复，死循环震荡闪屏）
+        bool isLeased = leased;
+        if (!isLeased && IsIconic(h))
+        {
+            if (!EnsureOffscreen(h)) return null;
+            lock (LeaseGate) isLeased = leases.ContainsKey(hwnd);
+        }
+        else if (isLeased)
+        {
+            if (!EnsureOffscreen(h)) return null;
+        }
 
         byte[]? jpg = null;
         try
         {
-            using var full = new Bitmap(w, hh, PixelFormat.Format24bppRgb);
-            bool ok;
-            using (var g = Graphics.FromImage(full))
+            using var scaled = WgcCapture.Grab(hwnd, targetW);
+            if (scaled is not null)
             {
-                IntPtr hdc = g.GetHdc();
-                ok = PrintWindow(h, hdc, PW_RENDERFULLCONTENT);
-                g.ReleaseHdc(hdc);
+                jpg = Jpeg(scaled, 62);
             }
-            if (!ok || AllBlack(full))
+            else if (!isLeased)
             {
-                // 回退：按窗口矩形抓屏。窗口伸出屏幕的部分抓不到，把源区裁进虚拟屏，
-                // 宁可边上缺一圈也不要把屏幕外的垃圾像素画进来
-                using var g = Graphics.FromImage(full);
+                // 非租赁窗口且 WGC 暂未出图时，若窗口在屏幕可见区域，可回退纯屏幕 BitBlt（不闪屏）
+                RECT r = default;
+                bool have = false;
+                if (DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, out RECT fr, Marshal.SizeOf<RECT>()) == 0)
+                {
+                    r = fr;
+                    have = r.R > r.L && r.B > r.T;
+                }
+                if (!have && !GetWindowRect(h, out r)) return null;
+                int w = r.R - r.L, hh = r.B - r.T;
+                if (w <= 0 || hh <= 0 || w > 8192 || hh > 8192) return null;
+
                 var vs = System.Windows.Forms.SystemInformation.VirtualScreen;
                 var clip = Rectangle.Intersect(new Rectangle(r.L, r.T, w, hh), vs);
                 if (clip.Width <= 0 || clip.Height <= 0) return null;
-                g.CopyFromScreen(clip.X, clip.Y, clip.X - r.L, clip.Y - r.T, clip.Size);
-            }
+                int tw = Math.Min(targetW, w);
+                int th = Math.Max(1, (int)((long)hh * tw / w));
 
-            int tw = Math.Min(targetW, w);
-            int th = Math.Max(1, (int)((long)hh * tw / w));
-            using var small = new Bitmap(full, tw, th);
-            jpg = Jpeg(small, 62);
+                using var full = new Bitmap(w, hh, PixelFormat.Format24bppRgb);
+                using (var g = Graphics.FromImage(full))
+                {
+                    g.Clear(Color.FromArgb(245, 245, 243));
+                    g.CopyFromScreen(clip.X, clip.Y, clip.X - r.L, clip.Y - r.T, clip.Size);
+                }
+                using var small = new Bitmap(full, tw, th);
+                jpg = Jpeg(small, 62);
+            }
+            else
+            {
+                // 租赁窗口 WGC 还没出首帧，返回 null 让上层短暂重试，绝不调 PrintWindow
+                return null;
+            }
         }
         catch (Exception e)
         {
@@ -153,19 +349,6 @@ public static class WinShot
             }
         }
         return jpg;
-    }
-
-    /** PrintWindow 对不认它的窗口会画出纯黑，这种情况必须走回退。 */
-    static bool AllBlack(Bitmap b)
-    {
-        // 只抽查几个点：整幅 LockBits 扫一遍太贵，纯黑窗口连抽样都是黑的
-        int n = 0;
-        for (int i = 0; i < 6; i++)
-        {
-            var p = b.GetPixel(b.Width * (i + 1) / 7, b.Height * (i + 1) / 7);
-            if (p.R > 8 || p.G > 8 || p.B > 8) n++;
-        }
-        return n == 0;
     }
 
     static readonly ImageCodecInfo JpegEnc =

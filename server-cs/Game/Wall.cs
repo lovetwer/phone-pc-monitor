@@ -9,6 +9,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -28,7 +29,12 @@ public static class Wall
     public static int? Pid;
     public static double Ts;
 
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
+    // 直连：计划任务启动的进程会沿用系统的代理设置，Clash 一关就全部失败
+    // （日志里是「127.0.0.1:7897 积极拒绝」）；Bing / 图片 CDN 国内直连都能通
+    static readonly HttpClient Http = new(new HttpClientHandler { UseProxy = false })
+    {
+        Timeout = TimeSpan.FromSeconds(12)
+    };
     const string Ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36";
 
     public static void Run()
@@ -76,7 +82,7 @@ public static class Wall
                 loadedFor = pid;
                 var path = Acquire(gexe!, gname);
                 byte[]? blk = null;
-                if (path is not null) blk = Encode(path, 1280, 78);
+                if (path is not null) blk = Encode(path, 1920, 88);
 
                 lock (Gate) { Pid = pid; Ts = State.Now(); Bytes = blk; }
                 if (blk is null)
@@ -250,25 +256,35 @@ public static class Wall
         var seen = new HashSet<string>();
         void AddQuery(string? n)
         {
-            if (string.IsNullOrWhiteSpace(n) || !seen.Add(n!)) return;
-            queries.Add(n + " 游戏 壁纸 高清");
+            if (string.IsNullOrWhiteSpace(n)) return;
+            // 全角冒号会把搜索词拆坏（「极限竞速：地平线 4」），统一换成空格
+            var q = n.Trim().Replace('：', ' ').Replace(':', ' ').Replace("  ", " ");
+            if (seen.Add(q)) queries.Add(q);
         }
 
         var zh = SteamZhName(displayName ?? baseName);
-        AddQuery(zh);
+        // 查询词直接用地名化名字（窗口标题/Steam 中文名/进程名），交给 360 图片搜。
+        // 实测「极限竞速 地平线4」直接搜出来就是游戏截图；Bing 那条路（中文站素材图、
+        // 党旗、希腊字母表）已经不可用，只留作最后兜底
         AddQuery(displayName);
+        AddQuery(zh);
         AddQuery(baseName);
-        if (!string.IsNullOrWhiteSpace(displayName)) queries.Add(displayName + " wallpaper 4k");
 
         var target = ResolveInWallDir(exe, ".jpg");
         if (target is null) return null;
         foreach (var q in queries)
         {
-            var urls = BingImages(q);
-            if (urls.Count > 0 && FetchFirst(urls, target))
+            foreach (var fetcher in new Func<string, List<(string Url, string Title)>>[]
+                     {
+                         q2 => SoImages(q2), q2 => BingImages(q2)
+                     })
             {
-                Log.Info($"壁纸已下载: {q} -> {exe}.jpg");
-                return target;
+                var urls = fetcher(q);
+                if (urls.Count > 0 && FetchFirst(urls, target, displayName ?? zh ?? baseName))
+                {
+                    Log.Info($"壁纸已下载: {q} -> {exe}.jpg");
+                    return target;
+                }
             }
         }
         return null;
@@ -301,9 +317,45 @@ public static class Wall
 
     static readonly Regex RxMeta = new("m=\"(\\{.*?\\})\"", RegexOptions.Compiled);
 
-    static List<string> BingImages(string query, int n = 30)
+    /// <summary>360 图片搜索（JSON 接口，国内直连可用，结果相关性比 Bing 中文好得多）。</summary>
+    static List<(string Url, string Title)> SoImages(string query, int n = 30)
     {
-        var outl = new List<string>();
+        var outl = new List<(string, string)>();
+        try
+        {
+            var url = $"https://image.so.com/j?q={WebUtility.UrlEncode(query)}&pn=0&rn={n}&src=srp";
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            req.Headers.TryAddWithoutValidation("User-Agent", Ua);
+            req.Headers.TryAddWithoutValidation("Referer", "https://image.so.com/");
+            using var resp = Http.Send(req);
+            resp.EnsureSuccessStatusCode();
+            var s = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+            using var g = JsonDocument.Parse(s);
+            if (!g.RootElement.TryGetProperty("list", out var list) ||
+                list.ValueKind != JsonValueKind.Array) return outl;
+            var items = new List<(int Px, string Url, string Title)>();
+            foreach (var e in list.EnumerateArray())
+            {
+                string img = e.TryGetProperty("img", out var i) ? (i.GetString() ?? "") : "";
+                string title = e.TryGetProperty("title", out var t) ? (t.GetString() ?? "") : "";
+                if (string.IsNullOrWhiteSpace(img)) continue;
+                int px = 0;
+                if (e.TryGetProperty("width", out var wv) && wv.TryGetInt32(out var ww)) px = ww;
+                items.Add((px, img, title));
+            }
+            // 大图优先：按宽度从大到小试，3840 的官方图会比 1024 的新闻截图清晰得多
+            var big = items.Where(x => x.Px >= 1600).OrderByDescending(x => x.Px).ToList();
+            IEnumerable<(int Px, string Url, string Title)> chosen =
+                big.Count >= 5 ? big : items.OrderByDescending(x => x.Px);
+            foreach (var it in chosen) outl.Add((it.Url, it.Title));
+        }
+        catch (Exception e) { Log.Warn("360 搜图失败: " + e.Message); }
+        return outl;
+    }
+
+    static List<(string Url, string Title)> BingImages(string query, int n = 30)
+    {
+        var outl = new List<(string, string)>();
         try
         {
             var url = $"https://cn.bing.com/images/search?q={WebUtility.UrlEncode(query)}&first=1&count={n}";
@@ -315,7 +367,8 @@ public static class Wall
                     var json = WebUtility.HtmlDecode(m.Groups[1].Value);
                     var node = JsonNode.Parse(json) as JsonObject;
                     var murl = node?["murl"]?.GetValue<string>();
-                    if (!string.IsNullOrEmpty(murl)) outl.Add(murl);
+                    var title = node?["t"]?.GetValue<string>() ?? "";
+                    if (!string.IsNullOrEmpty(murl)) outl.Add((murl!, title));
                 }
                 catch { }
             }
@@ -324,27 +377,62 @@ public static class Wall
         return outl;
     }
 
-    static bool FetchFirst(List<string> urls, string outPath)
+    /// <summary>素材站/图库的图再大也不是游戏画面，直接排除。</summary>
+    static readonly string[] BadHosts =
     {
-        foreach (var u in urls.Take(26))
+        "om.cn", "nipic", "58pic", "ooopic", "zhitu", "tukuppt", "51miz",
+        "51yuansu", "pngtree", "lovepik", "zcool", "huitu", "sucai", "tuku", "duitang",
+    };
+
+    /// <summary>给候选图打分：官方/游戏壁纸站优先，素材站排除，标题含游戏名加分。</summary>
+    static int ScoreUrl(string url, string title, string key)
+    {
+        string host;
+        try { host = new Uri(url).Host.ToLowerInvariant(); } catch { return -99; }
+        foreach (var b in BadHosts) if (host.Contains(b)) return -99;
+        int s = 0;
+        if (host.Contains("steamstatic") || host.Contains("steampowered")) s += 10;
+        if (host.Contains("xbox") || host.Contains("microsoft") || host.Contains("forza")) s += 10;
+        if (host.Contains("alphacoders") || host.Contains("gamewallpapers") ||
+            host.Contains("wallpaperaccess") || host.Contains("wallhere") ||
+            host.Contains("wallpapercave")) s += 6;
+        if (host.Contains("bing")) s -= 3;
+        var t = title.ToLowerInvariant();
+        var k = key.ToLowerInvariant().Trim();
+        // 中文名取前两字（「极限竞速」→「极限」），英文名取前四个字母（「forzahorizon4」→「forz」）
+        string probe = k.Any(c => c >= 0x4E00) ? (k.Length >= 2 ? k[..2] : k)
+                                              : (k.Length >= 4 ? k[..4] : k);
+        if (probe.Length >= 2 && t.Contains(probe)) s += 6;
+        return s;
+    }
+
+    static bool FetchFirst(List<(string Url, string Title)> urls, string outPath, string key)
+    {
+        var ordered = urls
+            .Select(u => (u.Url, Score: ScoreUrl(u.Url, u.Title, key)))
+            .Where(u => u.Score > -99)
+            .OrderByDescending(u => u.Score)
+            .Take(30)
+            .ToList();
+        foreach (var u in ordered)
         {
             try
             {
-                using var req = new HttpRequestMessage(HttpMethod.Get, u);
+                using var req = new HttpRequestMessage(HttpMethod.Get, u.Url);
                 req.Headers.TryAddWithoutValidation("User-Agent", Ua);
                 req.Headers.TryAddWithoutValidation("Referer", "https://cn.bing.com/");
                 using var resp = Http.Send(req);
                 if (!resp.IsSuccessStatusCode) continue;
                 var data = resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
-                if (data.Length < 60 * 1024) continue;     // 太小的不当壁纸
+                if (data.Length < 80 * 1024) continue;     // 太小的不当壁纸
 
                 using var ms = new MemoryStream(data);
                 using var img = Image.FromStream(ms);
                 int w = img.Width, h = img.Height;
                 double ratio = w / (double)h;
-                if (w < 1280 || ratio < 1.2 || ratio > 2.4) continue;   // 要横版
+                if (w < 1600 || ratio < 1.2 || ratio > 2.4) continue;   // 要横版大图
 
-                int nw = w > 1600 ? 1600 : w;
+                int nw = w > 1920 ? 1920 : w;
                 int nh = (int)Math.Round(h * nw / (double)w);
                 using var bmp = new Bitmap(nw, nh, PixelFormat.Format24bppRgb);
                 using (var g = Graphics.FromImage(bmp))
@@ -354,7 +442,7 @@ public static class Wall
                 }
                 var enc = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
                 using var pars = new EncoderParameters(1);
-                pars.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 80L);
+                pars.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 88L);
                 bmp.Save(outPath, enc, pars);
                 return true;
             }

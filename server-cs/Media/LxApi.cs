@@ -40,10 +40,12 @@ public static class LxApi
                     {
                         var node = JsonNode.Parse(System.IO.File.ReadAllText(Paths.LxConfigFile)) as JsonObject;
                         if (node?["setting"] is JsonObject st &&
-                            st.TryGetPropertyValue("openAPI.port", out var p) && p is JsonValue pv &&
-                            pv.TryGetValue<int>(out var port) && port > 0 && port < 65536)
+                            st.TryGetPropertyValue("openAPI.port", out var p) && p is JsonValue pv)
                         {
-                            _port = port;
+                            int port = 0;
+                            if (!pv.TryGetValue<int>(out port) && pv.TryGetValue<string>(out var ps))
+                                int.TryParse(ps, out port);
+                            if (port > 0 && port < 65536) _port = port;
                         }
                     }
                 }
@@ -60,6 +62,12 @@ public static class LxApi
         public string? singer { get; set; }
         public double? duration { get; set; }
         public double? progress { get; set; }
+    }
+
+    /// <summary>清掉「连续失败静默 60s」退避：主动唤醒/拉起洛雪后立即可重试状态与播放。</summary>
+    public static void ResetBackoff()
+    {
+        lock (Gate) { _offUntil = 0; _fails = 0; }
     }
 
     /// <summary>不可用时返回 null；连续失败 3 次后静默 60s，偶发一次（切歌瞬间）不退避。</summary>
@@ -143,7 +151,13 @@ public static class LxApi
                 _ => null,
             };
             if (path is null) return false;
-            return (GetText(b + path) ?? "").Trim() == "OK";
+            bool ok = (GetText(b + path) ?? "").Trim() == "OK";
+            if (ok)
+            {
+                lock (Gate) { Ok = true; _fails = 0; _offUntil = 0; }
+                LastOkAt = State.Now();
+            }
+            return ok;
         }
         catch (Exception e)
         {
