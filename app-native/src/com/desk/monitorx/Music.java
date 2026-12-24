@@ -81,7 +81,7 @@ public final class Music {
 
     // 封面
     private volatile Bitmap art = null;
-    private String songKey = "";
+    private volatile String songKey = "";
     private volatile String artKey = "";
     private volatile int artTry = 0;
     private volatile long artNextAt = 0;
@@ -167,6 +167,18 @@ public final class Music {
     /** 面板页也要拉歌词：不在音乐页时左下角卡片同样显示当前歌词行。 */
     public void tickLyrics(Data d, long now) {
         String key = (d.mTitle == null ? "" : d.mTitle) + "|" + (d.mArtist == null ? "" : d.mArtist);
+        // 主面板不跑 tick()/onSongChange()，songKey 必须在这里同步，
+        // 否则 fetchLyrics 的防串歌校验会把在主面板拉回的歌词全丢掉（一直「等待歌词…」）
+        if (!key.equals(songKey)) {
+            songKey = key;
+            synchronized (this) {
+                lrc.clear(); lrcText.clear(); lrcW.clear(); lrcD.clear();
+            }
+            lyrReqKey = "";
+            lyrRev = -2;
+            lyrReqAt = 0;
+            lyrGen++;
+        }
         if (d.mLrev >= 0 && (!key.equals(lyrReqKey) || d.mLrev != lyrRev) && now - lyrReqAt > 4000) {
             lyrReqKey = key;
             lyrRev = d.mLrev;
