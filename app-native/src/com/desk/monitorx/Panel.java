@@ -526,6 +526,8 @@ public final class Panel {
         c.drawRect(Ui.R, Ui.P);
         iconNote(c, ACT_X, 412);
         Ui.txtLS(c, "音乐 / 游戏", ACT_X + 17, 419, 13, Ui.mut, Ui.SANS_B, 0.5f);
+        // 左下活动区与右侧宠物小剧场之间的淡分隔线（静态装饰，随铬层烘焙）
+        Ui.vline(c, ACT_R + 12, 430, 516, wa(Ui.cardBorder, 0x80), 1);
         // 右半已改为宠物小剧场，标题、等级徽章与舞台由 Pet.draw 动态绘制（不进铬层）
     }
 
@@ -1364,7 +1366,6 @@ public final class Panel {
         // 右栏：当前歌词 + 下一句，填满卡片右侧
         Ui.vline(c, (INFO_R + LYR_X) / 2f, 436, 516, Ui.cardBorder, 1);
         Ui.txtL(c, "歌词", LYR_X, 442, 10.5f, Ui.subC, Ui.SANS);
-        Ui.txtR(c, Cfg.get().kar ? "逐字" : "行级", LYR_R, 442, 10.5f, Ui.mut, Ui.SANS);
         String cur = lyricLine == null ? "" : lyricLine.trim();
         String nxt = lyricNext == null ? "" : lyricNext.trim();
         float lw = LYR_R - LYR_X;
