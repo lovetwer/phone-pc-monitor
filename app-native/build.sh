@@ -54,9 +54,11 @@ echo "[4/6] jar + d8"
 echo "[5/6] aapt add + zipalign"
 ( cd $OUT/dex && "$BT/aapt" add ../base.apk classes.dex > /dev/null )
 # 宠物动作精灵图：只打运行时需要的 sheet/（API 23 直接解码 PNG），不打原始 WebP 源素材
-mkdir -p $OUT/dex/assets/pet/sheet
-cp assets/pet/sheet/*.png $OUT/dex/assets/pet/sheet/
-( cd $OUT/dex && "$BT/aapt" add ../base.apk assets/pet/sheet/*.png > /dev/null )
+if [ -d assets/pet/sheet ]; then
+  mkdir -p $OUT/dex/assets/pet/sheet
+  cp assets/pet/sheet/*.png $OUT/dex/assets/pet/sheet/
+  ( cd $OUT/dex && "$BT/aapt" add ../base.apk assets/pet/sheet/*.png > /dev/null )
+fi
 # 真 3D 宠物 GLB 资产（OpenGL ES 2.0 运行时直接读取，零原生库）
 mkdir -p $OUT/dex/assets/pet/glb
 cp assets/pet/glb/*.glb $OUT/dex/assets/pet/glb/

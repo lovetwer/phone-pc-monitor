@@ -42,7 +42,7 @@ public final class Pet3D {
     public static final float VIEW_L = 494f, VIEW_T = 418f, VIEW_R = 690f, VIEW_B = 521f;
     public static final float FOOT_X = 598f, FOOT_Y = 505f, BODY_H = 72f;
 
-    private static final int MAX_JOINTS = 16;
+    private static final int MAX_JOINTS = 20;
 
     // ── GLB 解析结果 ──
     private static final class Mesh {
@@ -438,9 +438,17 @@ public final class Pet3D {
                 if (span > 1e-6f) u = (t - c.times[i]) / span;
             }
             int off = c.node * c.comp;
+            int o0 = i * c.comp, o1 = Math.min(i + 1, c.times.length - 1) * c.comp;
+            float flip = 1f;
+            if (c.path == 1) {
+                // 四元数取最短弧：相邻关键帧可能落在相反半球（q 与 -q），直接线性插值会穿过零向量
+                float d = c.values[o0] * c.values[o1] + c.values[o0 + 1] * c.values[o1 + 1]
+                        + c.values[o0 + 2] * c.values[o1 + 2] + c.values[o0 + 3] * c.values[o1 + 3];
+                if (d < 0f) flip = -1f;
+            }
             for (int k = 0; k < c.comp; k++) {
-                float v0 = c.values[i * c.comp + k];
-                float v1 = c.values[Math.min(i + 1, c.times.length - 1) * c.comp + k];
+                float v0 = c.values[o0 + k];
+                float v1 = flip * c.values[o1 + k];
                 float v = v0 + (v1 - v0) * u;
                 if (c.path == 0) tt[off + k] = v;
                 else if (c.path == 2) ss[off + k] = v;
