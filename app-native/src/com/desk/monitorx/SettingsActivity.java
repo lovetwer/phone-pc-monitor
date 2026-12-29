@@ -119,7 +119,7 @@ public class SettingsActivity extends Activity {
             ID_RULES = 11, ID_NOTE = 12, ID_MA = 13, ID_KAR = 14, ID_LEAD = 15, ID_LSRC = 16,
             ID_STAY = 17, ID_VOL = 18, ID_MIC = 19, ID_GAIN = 20, ID_MICST = 21,
             ID_SESS = 22, ID_SELF = 23, ID_KEEP = 24, ID_TOOLS = 25,
-            ID_WCITY = 26, ID_PET3D = 27;
+            ID_WCITY = 26, ID_PET3D = 27, ID_PET = 28;
     // 电源动作（HttpRouter.cs:272 的四个 action 名）
     private static final int PW_LOCK = 1, PW_SLEEP = 2, PW_RESTART = 3, PW_SHUTDOWN = 4;
     // 音量（HttpRouter.cs:202 白名单里的三个）
@@ -304,6 +304,7 @@ public class SettingsActivity extends Activity {
         seg(0, ID_THEME, "主题", new String[]{"自动", "深色", "浅色"}, new int[]{0, 1, 2}, false);
         add(SW, 0, ID_OLD, "老机模式");
         add(SW, 0, ID_PET3D, "3D 宠物");
+        seg(0, ID_PET, "宠物伙伴", new String[]{"小团子", "奶团猫", "小机友"}, new int[]{0, 1, 2}, false);
         add(SW, 0, ID_ALARM, "报警提示");
         add(TEXT, 0, ID_RULES, ALARM_RULES);
 
@@ -361,6 +362,7 @@ public class SettingsActivity extends Activity {
         segSel(ID_TOOLS, -1);
         swTarget(ID_OLD, g.oldMode);
         swTarget(ID_PET3D, g.pet3d);
+        segSel(ID_PET, getSharedPreferences("monitorx_pet", MODE_PRIVATE).getInt("type", 0));
         swTarget(ID_ALARM, g.alarm);
         swTarget(ID_MA, g.musicAuto);
         swTarget(ID_KAR, g.kar);
@@ -1009,6 +1011,12 @@ public class SettingsActivity extends Activity {
                 g.themeForce = v;
                 g.save();
                 Ui.setTheme(Ui.autoDark());          // 本页和背后的面板一起换
+                bind();
+                layout();
+                invalidate();
+                return;
+            case ID_PET:                           // 更换宠物伙伴：写 monitorx_pet.type，MainActivity.onResume 读回并走 selectPet
+                getSharedPreferences("monitorx_pet", MODE_PRIVATE).edit().putInt("type", v).apply();
                 bind();
                 layout();
                 invalidate();

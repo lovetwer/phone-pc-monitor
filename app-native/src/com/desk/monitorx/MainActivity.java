@@ -91,7 +91,7 @@ public class MainActivity extends Activity implements Net.Sink {
         Ui.init();
         r = new Renderer(data, this::forceDraw);
         r.init(this);                                    // 震动器（报警要震，见 Renderer.buzz）
-        r.panel.pet.init(this);                          // 宠物养成存档（等级/心情/饱食/形态）
+        r.panel.pet.init(this);                          // 宠物养成存档（等级/心情/亲密度/形态）
 
         // 副屏常驻三件套：常亮 + 开机自启时点亮屏幕 + 锁屏上直接显示
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -147,6 +147,7 @@ public class MainActivity extends Activity implements Net.Sink {
     protected void onResume() {
         super.onResume();
         Cfg.get().load(this);
+        if (r != null) r.panel.pet.syncTypeFromPrefs();
         if (Cfg.get().hasServer()) {
             Net.get().setSink(this);
             Net.get().start();

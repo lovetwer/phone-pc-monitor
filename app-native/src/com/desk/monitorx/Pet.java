@@ -17,13 +17,15 @@ import java.util.Random;
 /**
  * 副屏宠物小剧场（右下角整块区域，纯展示为主，不需要在副屏上点按钮操作）。
  *
- * 互动全部由电脑端发起或自动演出：
+ * 互动全部由电脑端事件驱动，副屏不需要手动操作：
  *  - 电脑来消息（系统 Toast / 托盘发话 / /api/notify）：宠物自动叼信封蹦出来展示摘要，
  *    约 4 秒后自己拆开并给出专属回应，多条来信自动一封接一封排队播完，全程无需手点；
- *  - 电脑端遥控（托盘「副屏宠物互动」菜单 / POST /api/pet）：喂食小鱼干、玩毛线球、摸头、
- *    降温扇风、切换三种形象（小团子 / 奶团猫 / 小机友）；
- *  - 电脑自身状态：温度高冒汗扇扇子、负载高小跑、音乐播放摇摆冒音符、深夜/久闲打瞌睡冒 Zzz、
- *    磁盘快满抱肚子喊撑（等级经验随互动自然增长，升级撒花庆祝）。
+ *  - 电脑放歌 / 切歌：自动跳一段舞（danceA / danceB / play 轮换）；
+ *  - 电脑温度越线（CPU ≥ 80°C / GPU ≥ 82°C）：惊跳报警（alarm）并冒汗扇扇子；
+ *  - 电脑端仍可遥控（托盘「副屏宠物互动」菜单 / POST /api/pet）：陪玩毛线球、摸头、
+ *    降温扇风、切换三种形象（小团子 / 奶团猫 / 小机友），这些互动同样只加心情/亲密/经验；
+ *  - 成长只靠电脑事件自动累积：放歌、来信、报警、互动都会自动涨经验、心情、亲密度，
+ *    升级后体型长大、撒花庆祝。没有投喂/饥饿机制，数值不随时间衰减。
  *
  * 绘制全部使用自带 Paint（fP / sP），绝不污染 Ui.P / Ui.PS 的共享状态。
  */
@@ -47,10 +49,10 @@ public final class Pet {
     public float tilt3D = 0f;
     public float grow3D = 1f;
     // ── 养成数值（0..100）──
-    public float mood = 85f;          // 心情：互动上升，随时间缓慢下降，饿肚子时掉得更快
-    public float satiety = 80f;       // 饱食：投喂上升，随时间下降
-    public float bond = 0f;           // 亲密度：互动累积，不随时间衰减
-    private long lastTick = 0, lastSaveAt = 0, hungrySaidAt = 0;
+    public float mood = 85f;          // 心情：只由电脑事件驱动上升，不再随时间衰减
+    public float satiety = 100f;      // 已移除投喂/饥饿机制，固定满值（兼容旧存档字段）
+    public float bond = 0f;           // 亲密度：电脑事件累积，不随时间衰减
+    private long lastTick = 0, lastSaveAt = 0;
     private String lastAct = "";      // 最近一次互动（名称）
     private long lastActAt = 0;       // 最近一次互动时间戳
     private long cardUntil = 0, growPopUntil = 0;
@@ -62,6 +64,14 @@ public final class Pet {
     private long mailPopAt = 0, readingUntil = 0, wakeUntil = 0;
     private long overrideUntil = 0, nextActiveAt = 0;
     private String overrideTitle = "", overrideText = "";
+
+    // ── 电脑事件驱动动作（放歌/切歌/温度报警/来消息），不做定时主动表演 ──
+    private long eventActUntil = 0;
+    private String eventAct = "";
+    private String lastMusicTitle = "", lastMusicArtist = "";
+    private boolean musicInited = false;
+    private boolean wasMusicPlaying = false, wasMusicHold = false, wasHot = false;
+    private int danceIdx = 0;
 
     // ── 来信队列（最多 6 封待播 + 1 封正在播）与自动拆信状态机 ──
     private static final class Mail { String app, title, body, kind; }
@@ -96,7 +106,7 @@ public final class Pet {
         level = Math.max(1, sp.getInt("lv", 1));
         xp = Math.max(0, sp.getInt("xp", 0));
         mood = clampF(sp.getFloat("mood", 85f), 0f, 100f);
-        satiety = clampF(sp.getFloat("sat", 80f), 0f, 100f);
+        satiety = 100f;   // 不再读旧存档的饱食值，避免历史低值残留影响文案
         bond = clampF(sp.getFloat("bond", 0f), 0f, 100f);
         lastTick = sp.getLong("tick", 0L);
         if (lastTick <= 0L || lastTick > System.currentTimeMillis()) lastTick = System.currentTimeMillis();
@@ -131,13 +141,8 @@ public final class Pet {
         return g;
     }
 
-    /** 互动经验：心情好效率 +20%，饿着肚子减半（数值联动）。 */
-    private int xpGain(int base) {
-        float k = 1f;
-        if (mood >= 80f) k *= 1.2f;
-        if (satiety < 20f) k *= 0.5f;
-        return Math.max(1, Math.round(base * k));
-    }
+    /** 纯电脑事件经验：不因饱食/心情打折，给多少算多少。 */
+    private int xpGain(int base) { return Math.max(1, base); }
 
     private boolean gainXp(int base) {
         lvUp = false;
@@ -180,9 +185,7 @@ public final class Pet {
                 || now < cardUntil || growPopUntil > now;
     }
 
-    // ══ 养成数值随时间变化 ══
-    private static final float SAT_PER_HOUR = 2.6f;   // 饱食：每小时 -2.6（满 100 约 24 小时掉到 38）
-    private static final float MOOD_PER_HOUR = 1.5f;  // 心情：每小时 -1.5，吃饱减半、饿肚子翻倍
+    // ══ 养成数值：不再随时间衰减，全靠电脑事件自动增长 ══
 
     private void markAct(String name) {
         lastAct = name;
@@ -190,34 +193,8 @@ public final class Pet {
     }
 
     private void tickStats(long now) {
-        if (lastTick <= 0L) { lastTick = now; return; }
-        long dt = now - lastTick;
-        if (dt < 5000L) return;
-        float hr = dt / 3600000f;
-        boolean wasFed = satiety >= 25f;
-        float s0 = satiety;
-        float s1 = clampF(s0 - SAT_PER_HOUR * hr, 0f, 100f);
-        // 饱食按匀速下降；心情衰减倍率随饱食分段（>=70 减半 / <25 翻倍），逐段积分
-        float cur = s0, leftHr = hr, loss = 0f;
-        while (cur > s1 + 1e-4f && leftHr > 0f) {
-            float rate = cur >= 70f ? 0.5f : (cur >= 25f ? 1f : 2f);
-            float bound = cur > 70f ? 70f : (cur > 25f ? 25f : s1);
-            float drop = Math.min(Math.min(cur - bound, cur - s1), SAT_PER_HOUR * leftHr);
-            loss += MOOD_PER_HOUR * rate * (drop / SAT_PER_HOUR);
-            cur -= drop;
-            leftHr -= drop / SAT_PER_HOUR;
-        }
-        if (leftHr > 0f) loss += MOOD_PER_HOUR * 2f * leftHr;   // 饱食已见底，剩余时间按饥饿倍率继续掉心情
-        satiety = s1;
-        mood = clampF(mood - loss, 0f, 100f);
         lastTick = now;
-        boolean said = false;
-        if (wasFed && satiety < 25f && now - hungrySaidAt > 20L * 60_000L) {
-            hungrySaidAt = now;
-            said = true;
-            say("肚子咕咕叫", "主人～我的小鱼干快吃完啦，有空在电脑端投喂我一下好不好？", 5200);
-        }
-        if (!said && now - lastSaveAt > 60_000L) save();
+        if (now - lastSaveAt > 60_000L) { lastSaveAt = now; save(); }
     }
 
     // ══ 电脑状态判定 ══
@@ -254,7 +231,9 @@ public final class Pet {
     /** 按当前状态选精灵图动作；素材自带呼吸/蹦跳/道具，不再叠加矢量动画。 */
     private String sheetAction(Data d, long now, int mode) {
         if (now - feedAt < 2000) return "feed";
-        if (now < playUntil || now < levelUpUntil || now - switchAt < 1600) return "jump";
+        // 3D 就绪时用专门的扑玩/舞动 clip；2D 精灵表没有 play，仍回退 jump
+        if (now < playUntil) return (Cfg.get().pet3d && Pet3D.isLoaded(type)) ? "play" : "jump";
+        if (now < levelUpUntil || now - switchAt < 1600) return "jump";
         if (now - mailOpenFxAt < 2400) return "open";
         if (now - lastPatAt < 2000) return "pat";
         if (mode == 6) return "mail";
@@ -263,7 +242,45 @@ public final class Pet {
         if (mode == 2) return "jump";
         if (mode == 1) return "sleep";
         if (now < coolUntil) return "wave";
+        if (now < eventActUntil) return eventAct;
         return "idle";
+    }
+
+    /** 电脑事件驱动：放歌/切歌跳一段舞，温度越线惊跳报警；顺带自动涨经验/心情 */
+    private void tickPcEvents(Data d, long now) {
+        boolean musicPlaying = d.mHas && d.mPlaying;
+        boolean musicHold = d.mHold;
+        boolean hot = isHot(d);
+        String mtitle = d.mTitle == null ? "" : d.mTitle;
+        String martist = d.mArtist == null ? "" : d.mArtist;
+        if (!musicInited) {
+            musicInited = true;
+            lastMusicTitle = mtitle; lastMusicArtist = martist;
+            wasMusicPlaying = musicPlaying; wasMusicHold = musicHold; wasHot = hot;
+            return;
+        }
+        // 切歌只认「歌名 + 歌手」：服务端 music.idx 是歌词行号、lrev 是歌词版本号，
+        // 播放中每换一行歌词都会变，拿它们当信号会导致每行歌词都跳一次舞、涨一次经验。
+        boolean trackChanged = d.mHas && (!mtitle.equals(lastMusicTitle) || !martist.equals(lastMusicArtist));
+        // 真正开始播放（暂停→播放）；切歌/缓冲时服务端会先下发 hold 冻结帧（playing=false, hold=true），
+        // 这种假暂停恢复后不算重新播放，避免会话抖动反复触发跳舞。
+        boolean started = musicPlaying && !wasMusicPlaying && !wasMusicHold && !musicHold;
+        if (musicPlaying && (trackChanged || started)) {
+            String[] dances = {"danceA", "danceB", "play"};
+            eventAct = dances[danceIdx++ % dances.length];
+            eventActUntil = now + 3000;
+            mood = clampF(mood + 2, 0, 100);
+            bond = clampF(bond + 1, 0, 100);
+            gainXp(2);
+        }
+        if (hot && !wasHot) {
+            eventAct = "alarm";
+            eventActUntil = now + 3500;
+            bond = clampF(bond + 1, 0, 100);
+            gainXp(2);
+        }
+        lastMusicTitle = mtitle; lastMusicArtist = martist;
+        wasMusicPlaying = musicPlaying; wasMusicHold = musicHold; wasHot = hot;
     }
 
     // ══ 互动动作（由电脑端指令或来信触发，副屏无需手动点按）══
@@ -298,7 +315,6 @@ public final class Pet {
         feedAt = now;
         happyUntil = now + 2600;
         markAct("投喂小鱼干");
-        satiety = clampF(satiety + 26, 0, 100);
         mood = clampF(mood + 5, 0, 100);
         bond = clampF(bond + 2, 0, 100);
         spawnBurst(5, 0);
@@ -323,20 +339,9 @@ public final class Pet {
 
     private void doPlay(long now) {
         wakeUntil = now + 12000;
-        if (satiety < 15f) {
-            // 饿着肚子提不起劲：陪玩只能换来一点点开心，先把饱食补上
-            happyUntil = now + 1600;
-            markAct("陪玩毛线球");
-            mood = clampF(mood + 3, 0, 100);
-            bond = clampF(bond + 1, 0, 100);
-            gainXp(2);
-            sayAfterGain("没力气玩耍", "肚子空空，毛线球都滚不动啦…先喂我一点小鱼干吧～", 3800);
-            return;
-        }
-        playUntil = now + 3800;
+        playUntil = now + 7000;
         happyUntil = now + 3200;
         markAct("陪玩毛线球");
-        satiety = clampF(satiety - 6, 0, 100);   // 玩耍消耗体力
         mood = clampF(mood + 10, 0, 100);
         bond = clampF(bond + 4, 0, 100);
         spawnBurst(6, 2);
@@ -345,6 +350,13 @@ public final class Pet {
     }
 
     public void switchPet() { switchTo((type + 1) % 3); }
+
+    /** 设置页里换了宠物伙伴（写 monitorx_pet.type）后，回面板时同步并走变身动画。 */
+    public void syncTypeFromPrefs() {
+        if (sp == null) return;
+        int t = clamp(sp.getInt("type", type), 0, 2);
+        if (t != type) selectPet(t);
+    }
 
     public void selectPet(int idx) {
         if (idx < 0 || idx > 2) return;
@@ -384,6 +396,11 @@ public final class Pet {
         mails.add(m);
         wakeUntil = now + 15000;
         nextActiveAt = now + 5000;
+        boolean alarmMsg = "alarm".equals(m.kind) || "warn".equals(m.kind)
+                || containsAny(m.title + " " + m.body, "报警", "告警", "温度过高", "过热", "警告");
+        eventAct = alarmMsg ? "alarm" : "notify";
+        eventActUntil = now + (alarmMsg ? 3000 : 2400);
+        gainXp(2);
     }
 
     private void onPetCmd(Data d, long now) {
@@ -515,8 +532,6 @@ public final class Pet {
             return;
         }
         if (now < playUntil) { outT[0] = "玩耍中"; outB[0] = "毛线球滚来滚去～接住啦！"; return; }
-        if (satiety < 25f) { outT[0] = "肚子饿了"; outB[0] = "肚子咕咕叫啦…想吃小鱼干！电脑端托盘里点一下就能投喂我～"; return; }
-        if (mood < 35f) { outT[0] = "有点低落"; outB[0] = "好久没被摸头了，心情有点低落…陪陪我好不好？"; return; }
 
         int mode = modeOf(d, now);
         if (mode == 1) { outT[0] = "打瞌睡中"; outB[0] = "呼…呼…Zzz 电脑轻载休息中，我也眯一会儿。"; return; }
@@ -557,6 +572,7 @@ public final class Pet {
 
     // ══ 主绘制入口 ══
     public void draw(Canvas c, Data d, long now) {
+        tickPcEvents(d, now);
         onNotify(d, now);
         onPetCmd(d, now);
         tickMail(now);
@@ -565,24 +581,18 @@ public final class Pet {
         // ── 顶栏（y=419 与左卡「音乐/游戏」对齐）──
         Ui.txtLS(c, PET_NAMES[type], PL + 8, 419, 12.5f, Ui.mut, Ui.SANS_B, 0.5f);
         float nw = Ui.width(PET_NAMES[type], 12.5f, Ui.SANS_B, 0.5f);
-        // Lv 小胶囊 + 经验条
+        // Lv 小胶囊（不再画等级后的经验条）
         String lvTxt = "Lv." + level;
         float lvw = Ui.width(lvTxt, 10.5f, Ui.SANS_B, 0) + 10;
         float lx = PL + 8 + nw + 7;
         Ui.rr(c, lx, 411, lx + lvw, 427, 8, Ui.dark ? 0xFF1F3A2C : 0xFFE4F4EB);
         Ui.txtLS(c, lvTxt, lx + lvw / 2f - Ui.width(lvTxt, 10.5f, Ui.SANS_B, 0) / 2f, 419, 10.5f, Ui.acc, Ui.SANS_B, 0);
-        float xpL = lx + lvw + 6, xpW = 38;
-        Ui.rr(c, xpL, 417, xpL + xpW, 421, 2, Ui.track);
-        float xpFrac = clampF(xp / (float) xpNeed(), 0f, 1f);
-        if (xpFrac > 0.03f) Ui.rr(c, xpL, 417, xpL + Math.max(4f, xpW * xpFrac), 421, 2, Ui.acc);
 
-        // 顶栏右侧：饱食 / 心情 / 亲密 三条迷你数值条（经验条在 Lv 胶囊旁）
+        // 顶栏右侧：亲密 / 心情 两条迷你数值条（已无饱食/饥饿机制）
         float stx = PR - 2;
         stx = miniStat(c, stx, 419, "亲密", bond, 0xFFF27D98);
         stx -= 8;
-        stx = miniStat(c, stx, 419, "心情", mood, Ui.acc);
-        stx -= 8;
-        miniStat(c, stx, 419, "饱食", satiety, 0xFFE8A85C);
+        miniStat(c, stx, 419, "心情", mood, Ui.acc);
 
         boolean cardOpen = now < cardUntil;
 
@@ -627,9 +637,10 @@ public final class Pet {
             if (u < 0.25f) sy *= u / 0.25f;
         }
 
-        // 音乐摇摆
+        // 音乐摇摆：3D 猫自带骨骼动画，不再整体左右晃（否则只剩摇摆、盖过动作）
         boolean music = d.mHas && d.mPlaying;
-        if (music && mode != 3 && mode != 1) {
+        boolean is3D = Cfg.get().pet3d && Pet3D.isLoaded(type);
+        if (music && mode != 3 && mode != 1 && !is3D) {
             tilt += (float) Math.sin(t * 4.4) * 7f;
         }
         if (mode == 1) {
@@ -637,7 +648,7 @@ public final class Pet {
             tilt += (float) Math.sin(t * 1.3) * 5f;
             sy *= 0.96f;
         }
-        if (isBusy(d)) tilt += (float) Math.sin(t * 18) * 4f;
+        if (isBusy(d) && !is3D) tilt += (float) Math.sin(t * 18) * 4f;
 
         // 地面投影（跳起时缩小变淡）
         float shScale = clampF(1f + jy * 0.014f, 0.62f, 1f);
@@ -646,6 +657,11 @@ public final class Pet {
 
         // 画宠物本体：优先真 3D 模型（叠加 GLSurfaceView），未就绪回退透明底动作精灵图
         String act = sheetAction(d, now, mode);
+        if (!is3D) {
+            if (act.equals("danceA") || act.equals("danceB")) act = "jump";
+            else if (act.equals("notify")) act = "mail";
+            else if (act.equals("alarm")) act = "hot";
+        }
         float grow = growNow(now);
         act3D = act;
         tilt3D = tilt;
@@ -765,16 +781,9 @@ public final class Pet {
         return barL - 3 - lw;
     }
 
-    // ══ 养成卡（点击宠物弹出：四项数值 + 成长阶段 + 状态提示）══
+    // ══ 养成卡（点击宠物弹出：三项数值 + 成长阶段 + 状态提示）══
     private static final float CD_L = 496f, CD_T = 404f, CD_R = 932f, CD_B = 520f;
-    private static final int C_SAT = 0xFFE8A85C, C_MOOD = 0xFF45B47F, C_BOND = 0xFFF27D98, C_XP = 0xFF6C8FD6;
-
-    private String satNote() {
-        if (satiety >= 80) return "吃得饱饱的";
-        if (satiety >= 50) return "还不怎么饿";
-        if (satiety >= 25) return "有点饿了";
-        return "肚子咕咕叫";
-    }
+    private static final int C_MOOD = 0xFF45B47F, C_BOND = 0xFFF27D98, C_XP = 0xFF6C8FD6;
 
     private String moodNote() {
         if (mood >= 80) return "超开心";
@@ -784,11 +793,9 @@ public final class Pet {
     }
 
     private String cardTip() {
-        if (satiety < 25f) return "它饿啦：电脑端投喂小鱼干 +26 饱食";
-        if (mood < 35f) return "它想你了：摸头或陪玩能回心情";
-        if (xp >= xpNeed() - 6) return "再互动一次就升级，体型会长大";
-        if (bond < 25f) return "喂食 / 摸头 / 陪玩涨亲密度";
-        return "心情好经验 ×1.2，饿肚子 ×0.5";
+        if (xp >= xpNeed() - 6) return "再来一次电脑事件就升级，体型会长大";
+        if (bond < 25f) return "放歌 / 来信 / 报警都会自动涨亲密度";
+        return "全靠电脑事件自动成长：放歌跳舞 · 来信 · 报警";
     }
 
     private static String agoText(long ms) {
@@ -820,22 +827,23 @@ public final class Pet {
         Ui.txtR(c, "轻点收起", CD_R - 12, CD_T + 17, 9.5f, Ui.subC, Ui.SANS);
         Ui.line(c, CD_L + 12, CD_T + 30, CD_R - 12, CD_T + 30, brd, 0.8f);
 
-        // 四项数值：饱食 / 心情 / 亲密度 / 经验
-        String[] labels = {"饱食", "心情", "亲密度", "经验"};
-        float[] vals = {satiety, mood, bond, xp / (float) xpNeed() * 100f};
-        String[] vTxt = {String.valueOf(Math.round(satiety)), String.valueOf(Math.round(mood)),
+        // 三项数值：心情 / 亲密度 / 经验（已移除饱食/饥饿机制）
+        String[] labels = {"心情", "亲密度", "经验"};
+        float[] vals = {mood, bond, xp / (float) xpNeed() * 100f};
+        String[] vTxt = {String.valueOf(Math.round(mood)),
                 String.valueOf(Math.round(bond)), xp + "/" + xpNeed()};
-        String[] notes = {satNote(), moodNote(), BOND_TITLES[bondTier(bond)] + " · 亲密度",
+        String[] notes = {moodNote(), BOND_TITLES[bondTier(bond)] + " · 亲密度",
                 "还差 " + Math.max(0, xpNeed() - xp) + " 经验升级"};
-        int[] cols = {C_SAT, C_MOOD, C_BOND, C_XP};
-        float colW = (CD_R - CD_L - 24f) / 4f;
-        for (int i = 0; i < 4; i++) {
+        int[] cols = {C_MOOD, C_BOND, C_XP};
+        int nCol = 3;
+        float colW = (CD_R - CD_L - 24f) / nCol;
+        for (int i = 0; i < nCol; i++) {
             float x0 = CD_L + 12 + i * colW;
             float innerW = colW - 12;
             fP.setShader(null); fP.setStyle(Paint.Style.FILL); fP.setColor(cols[i]);
             c.drawCircle(x0 + 3, CD_T + 45, 3, fP);
             Ui.txtLS(c, labels[i], x0 + 10, CD_T + 45, 11f, Ui.ink, Ui.SANS_B, 0.2f);
-            Ui.txtR(c, vTxt[i], x0 + innerW, CD_T + 45, i == 3 ? 10.5f : 13f, cols[i], Ui.SANS_B);
+            Ui.txtR(c, vTxt[i], x0 + innerW, CD_T + 45, i == 2 ? 10.5f : 13f, cols[i], Ui.SANS_B);
             float barY = CD_T + 55;
             Ui.rr(c, x0, barY, x0 + innerW, barY + 5, 2.5f, Ui.track);
             float frac = clampF(vals[i] / 100f, 0f, 1f);
