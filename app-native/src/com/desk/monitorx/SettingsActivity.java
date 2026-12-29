@@ -1051,6 +1051,7 @@ public class SettingsActivity extends Activity {
         } else if (it.id == ID_PET3D) {
             g.pet3d = !g.pet3d;
             g.save();
+            if (g.pet3d) Pet3D.prewarmAsync(this);   // 现场打开 3D：后台把 GLB 解析起来，返回面板即生效
         } else if (it.id == ID_ALARM) {
             g.alarm = !g.alarm;                   // Renderer.alertCheck 首行就挡这条
             g.save();

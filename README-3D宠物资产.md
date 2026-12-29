@@ -2,6 +2,9 @@
 
 运行时由 `app-native/src/com/desk/monitorx/Pet3D.java`（OpenGL ES 2.0 + glTF 核心子集 + GPU 线性混合蒙皮）直接读取，零第三方库、零原生 so，API 23 可用。
 
+> **默认已切回 2D 精灵动画**：`Cfg.pet3d` 默认 `false`，并在首次启动时用 `pet2dDefault` 标记把旧存档里存过的 `pet3d=true` 一次性迁移成 `false`；设置页「3D 宠物」开关保留可手动再开（打开时会现场后台预解析 GLB）。`Pet.init` 只在 `Cfg.pet3d=true` 时才 `Pet3D.prewarmAsync`。
+> 2D 精灵表在 `app-native/assets/pet/sheet/`（3 只 × 9 动作 = 27 张 PNG，`PetSheet.load` 读取）。
+
 ## 交付物
 
 | 文件 | 角色 | 来源 | 顶点 | 三角面 | 大小 |

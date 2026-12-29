@@ -91,7 +91,7 @@ public final class Pet {
         if (sp != null) return;
         sp = ctx.getApplicationContext().getSharedPreferences("monitorx_pet", Context.MODE_PRIVATE);
         sheet.init(ctx);
-        Pet3D.prewarmAsync(ctx);
+        if (Cfg.get().pet3d) Pet3D.prewarmAsync(ctx);   // 默认 2D：没开 3D 就不解析 GLB，省内存/首帧
         type = clamp(sp.getInt("type", 0), 0, 2);
         level = Math.max(1, sp.getInt("lv", 1));
         xp = Math.max(0, sp.getInt("xp", 0));
