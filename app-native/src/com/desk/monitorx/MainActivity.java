@@ -84,10 +84,6 @@ public class MainActivity extends Activity implements Net.Sink {
             if (it.getIntExtra("ws", 0) > 0) c.wsPort = it.getIntExtra("ws", 8124);
             c.save();
         }
-        if (it != null && it.hasExtra("pet3d")) {
-            Cfg.get().pet3d = it.getBooleanExtra("pet3d", true);
-            Cfg.get().save();
-        }
         Ui.init();
         r = new Renderer(data, this::forceDraw);
         r.init(this);                                    // 震动器（报警要震，见 Renderer.buzz）
@@ -295,7 +291,7 @@ public class MainActivity extends Activity implements Net.Sink {
     private void syncPet3D() {
         if (pet3d == null) return;
         Pet p = r.panel.pet;
-        boolean want = running && Cfg.get().pet3d && p.use3DActive
+        boolean want = running && p.use3DActive
                 && r.screen == Renderer.PANEL && !Procs.busy() && !Mirror.busy();
         if (want != pet3dShown) {
             pet3dShown = want;

@@ -41,7 +41,6 @@ public final class Pet {
     public static final String[] BOND_TITLES = {"初识", "熟悉", "亲密", "挚友"};
 
     private SharedPreferences sp;
-    private final PetSheet sheet = new PetSheet();
     public int type = 0, level = 1, xp = 0;
     // 3D 渲染桥：draw() 每帧填好当前动作与倾角，MainActivity 喂给 Pet3D.View
     public boolean use3DActive = false;
@@ -100,8 +99,7 @@ public final class Pet {
     public void init(Context ctx) {
         if (sp != null) return;
         sp = ctx.getApplicationContext().getSharedPreferences("monitorx_pet", Context.MODE_PRIVATE);
-        sheet.init(ctx);
-        if (Cfg.get().pet3d) Pet3D.prewarmAsync(ctx);   // 默认 2D：没开 3D 就不解析 GLB，省内存/首帧
+        Pet3D.prewarmAsync(ctx);
         type = clamp(sp.getInt("type", 0), 0, 2);
         level = Math.max(1, sp.getInt("lv", 1));
         xp = Math.max(0, sp.getInt("xp", 0));
@@ -231,8 +229,7 @@ public final class Pet {
     /** 按当前状态选精灵图动作；素材自带呼吸/蹦跳/道具，不再叠加矢量动画。 */
     private String sheetAction(Data d, long now, int mode) {
         if (now - feedAt < 2000) return "feed";
-        // 3D 就绪时用专门的扑玩/舞动 clip；2D 精灵表没有 play，仍回退 jump
-        if (now < playUntil) return (Cfg.get().pet3d && Pet3D.isLoaded(type)) ? "play" : "jump";
+        if (now < playUntil) return "play";
         if (now < levelUpUntil || now - switchAt < 1600) return "jump";
         if (now - mailOpenFxAt < 2400) return "open";
         if (now - lastPatAt < 2000) return "pat";
@@ -639,7 +636,7 @@ public final class Pet {
 
         // 音乐摇摆：3D 猫自带骨骼动画，不再整体左右晃（否则只剩摇摆、盖过动作）
         boolean music = d.mHas && d.mPlaying;
-        boolean is3D = Cfg.get().pet3d && Pet3D.isLoaded(type);
+        boolean is3D = Pet3D.isLoaded(type);
         if (music && mode != 3 && mode != 1 && !is3D) {
             tilt += (float) Math.sin(t * 4.4) * 7f;
         }
@@ -655,38 +652,16 @@ public final class Pet {
         fP.setStyle(Paint.Style.FILL); fP.setColor(Ui.dark ? 0x40101512 : 0x22141E18);
         c.drawOval(STAGE_CX - 26 * shScale, RUG_CY - 4, STAGE_CX + 26 * shScale, RUG_CY + 4, fP);
 
-        // 画宠物本体：优先真 3D 模型（叠加 GLSurfaceView），未就绪回退透明底动作精灵图
+        // 宠物本体只走 3D 层（Pet3D.View 叠加在 Stage 上）；GL 未就绪/失败时宠物区留空，不画 2D 宠物
         String act = sheetAction(d, now, mode);
-        if (!is3D) {
-            if (act.equals("danceA") || act.equals("danceB")) act = "jump";
-            else if (act.equals("notify")) act = "mail";
-            else if (act.equals("alarm")) act = "hot";
-        }
         float grow = growNow(now);
         act3D = act;
         tilt3D = tilt;
         grow3D = grow;
-        use3DActive = !cardOpen && Cfg.get().pet3d && Pet3D.isLoaded(type);
-        // 精灵图自带 mail/jump/open 的蹦跳，避免与 jy 叠加成双重跳
-        float bodyJy = (act.equals("mail") || act.equals("jump") || act.equals("open")) ? 0f : jy * 0.5f;
-        if (cardOpen) {
-            // 养成卡盖住整个舞台（3D 层由 MainActivity 隐藏）
-        } else if (use3DActive) {
-            // 身体由 Pet3D.View 绘制；3D 模型未内含毛线球，陪玩时仍用 2D 补上
-            if (now < playUntil) drawYarnBall(c, now);
-        } else if (!sheet.draw(c, type, act, now, STAGE_CX, GROUND_Y + bodyJy, tilt, grow)) {
-            int save = c.save();
-            c.translate(STAGE_CX, GROUND_Y + jy);
-            c.rotate(tilt, 0, -20);
-            c.scale(sx * grow, sy * grow);
-            if (type == 0) drawSlime(c, d, now, mode);
-            else if (type == 1) drawCat(c, d, now, mode);
-            else drawRobot(c, d, now, mode);
-            drawProps(c, d, now, mode);
-            c.restoreToCount(save);
-        } else {
-            // 精灵图已自带信封/鱼干/扇子/汗滴/爱心/Zzz；只补它没做的毛线球（陪玩）
-            if (now < playUntil) drawYarnBall(c, now);
+        use3DActive = !cardOpen && Pet3D.isLoaded(type);
+        if (!cardOpen && use3DActive && now < playUntil) {
+            // 3D 模型未内含毛线球，陪玩时仍用 2D 补上
+            drawYarnBall(c, now);
         }
 
         // ── 特效粒子（心 / 星 / 汗滴 / 音符 / 变身云）──
@@ -699,8 +674,8 @@ public final class Pet {
             fP.setShader(null); fP.setStyle(Paint.Style.FILL);
             sP.setShader(null); sP.setStyle(Paint.Style.STROKE);
             int alpha = (int) (255 * (1f - p));
-            if (f.kind == 0) {          // 爱心（2D 精灵图已自带爱心；3D 模型没有爱心需补画）
-                if (!sheet.ready() || use3DActive) drawHeart(c, px, py, f.sz, (f.col & 0xFFFFFF) | (alpha << 24));
+            if (f.kind == 0) {          // 爱心（3D 模型没有爱心，由 2D 补画）
+                drawHeart(c, px, py, f.sz, (f.col & 0xFFFFFF) | (alpha << 24));
             } else if (f.kind == 1) {   // 信封小图标
                 fP.setColor(0xFFFFFFFF); fP.setAlpha(alpha);
                 c.drawRect(px - 6, py - 4, px + 6, py + 4, fP);
@@ -886,357 +861,6 @@ public final class Pet {
 
     // ══ 眼睛 / 嘴部表情共用工具 ══
     // 在局部坐标（原点在脚底中心，y 向上为负）画两只眼睛与嘴巴
-    private void drawFace(Canvas c, float ex, float ey, float spacing, int mode, long now, boolean robot) {
-        fP.setShader(null); fP.setStyle(Paint.Style.FILL);
-        sP.setShader(null); sP.setStyle(Paint.Style.STROKE);
-        int eyeCol = robot ? 0xFF6FF0B5 : 0xFF28352E;
-        sP.setStrokeCap(Paint.Cap.ROUND);
-
-        // 喂食张嘴/咀嚼中
-        boolean chewing = now - feedAt < 1250;
-        boolean happyEye = mode == 5 || mode == 6 || (now - lastPatAt < 900);
-        boolean sleepEye = mode == 1;
-        boolean hotEye = mode == 3;
-
-        // 眨眼：每 ~3.4s 眨一次（持续 120ms）
-        boolean blink = (((now + 777) % 3400) < 120) && !sleepEye;
-
-        for (int side = -1; side <= 1; side += 2) {
-            float x = side * spacing;
-            if (sleepEye || blink) {
-                sP.setColor(eyeCol); sP.setStrokeWidth(2.4f);
-                tmpPath.reset();
-                tmpPath.moveTo(x - 4, ey + 0.5f);
-                tmpPath.quadTo(x, ey + 3.5f, x + 4, ey + 0.5f);
-                c.drawPath(tmpPath, sP);
-            } else if (happyEye) {
-                // ^ 笑眼
-                sP.setColor(eyeCol); sP.setStrokeWidth(2.6f);
-                tmpPath.reset();
-                tmpPath.moveTo(x - 4.5f, ey + 2.5f);
-                tmpPath.quadTo(x, ey - 4.5f, x + 4.5f, ey + 2.5f);
-                c.drawPath(tmpPath, sP);
-            } else if (hotEye) {
-                // > < 难受眯眼
-                sP.setColor(robot ? eyeCol : 0xFF7A3B2E); sP.setStrokeWidth(2.4f);
-                tmpPath.reset();
-                tmpPath.moveTo(x - side * 3f, ey - 3f);
-                tmpPath.lineTo(x + side * 3f, ey);
-                tmpPath.lineTo(x - side * 3f, ey + 3f);
-                c.drawPath(tmpPath, sP);
-            } else {
-                fP.setColor(eyeCol);
-                tmpR.set(x - 3.1f, ey - 4.2f, x + 3.1f, ey + 4.2f);
-                c.drawRoundRect(tmpR, 3, 3, fP);
-                if (!robot) {
-                    fP.setColor(0xFFFFFFFF);
-                    c.drawCircle(x + 1f, ey - 1.8f, 1.3f, fP);
-                }
-            }
-        }
-
-        // 腮红（非机器人）
-        if (!robot) {
-            fP.setColor(hotEye ? 0x99FF6F6F : 0x80FF8FA8);
-            c.drawOval(-spacing - 11, ey + 5, -spacing - 2, ey + 10.5f, fP);
-            c.drawOval(spacing + 2, ey + 5, spacing + 11, ey + 10.5f, fP);
-        }
-
-        // 嘴巴
-        float my = ey + 10.5f;
-        if (chewing) {
-            float open = (float) (2 + 2.2 * Math.abs(Math.sin((now - feedAt) * 0.02)));
-            fP.setColor(0xFFD96565);
-            c.drawOval(-3, my - open * 0.5f, 3, my + open, fP);
-        } else if (sleepEye) {
-            sP.setColor(eyeCol); sP.setStrokeWidth(1.8f);
-            c.drawCircle(0, my + 1, 2, sP);
-        } else if (mode == 5 || mode == 6) {
-            // ω 开心张嘴笑
-            fP.setColor(robot ? eyeCol : 0xFFD96565);
-            tmpPath.reset();
-            tmpPath.moveTo(-4, my);
-            tmpPath.quadTo(0, my + 6, 4, my);
-            tmpPath.close();
-            c.drawPath(tmpPath, fP);
-        } else {
-            sP.setColor(eyeCol); sP.setStrokeWidth(2f);
-            tmpPath.reset();
-            tmpPath.moveTo(-4.5f, my - 0.5f);
-            tmpPath.quadTo(-2.2f, my + 2.5f, 0, my);
-            tmpPath.quadTo(2.2f, my + 2.5f, 4.5f, my - 0.5f);
-            c.drawPath(tmpPath, sP);
-        }
-        sP.setStrokeCap(Paint.Cap.BUTT);
-    }
-
-    // ══ 形象 0：薄荷小团子 ══
-    private void drawSlime(Canvas c, Data d, long now, int mode) {
-        // 小手
-        fP.setShader(null); fP.setStyle(Paint.Style.FILL);
-        fP.setColor(0xFF68C896);
-        float wave = (mode == 5 || mode == 6) ? 9f : (mode == 1 ? -2f : 2f * (float) Math.sin(now * 0.003));
-        c.drawCircle(-30, -25 - wave, 6f, fP);
-        c.drawCircle(30, -25 - (mode == 6 ? 12f : wave), 6f, fP);
-
-        // 身体（圆滚滚软泥团）
-        tmpPath.reset();
-        tmpPath.moveTo(-31, -6);
-        tmpPath.cubicTo(-35, -34, -23, -64, 0, -64);
-        tmpPath.cubicTo(23, -64, 35, -34, 31, -6);
-        tmpPath.cubicTo(20, 1, -20, 1, -31, -6);
-        tmpPath.close();
-        fP.setShader(new LinearGradient(0, -64, 0, 0, 0xFF8CE3B9, 0xFF5CC491, Shader.TileMode.CLAMP));
-        c.drawPath(tmpPath, fP);
-        fP.setShader(null);
-
-        // 肚皮浅亮斑
-        fP.setColor(0x55FFFFFF);
-        c.drawOval(-17, -22, 17, -4, fP);
-
-        // 头顶小叶子
-        sP.setColor(0xFF3E9B6B); sP.setStyle(Paint.Style.STROKE); sP.setStrokeWidth(2.5f); sP.setStrokeCap(Paint.Cap.ROUND);
-        c.drawLine(0, -63, 2, -69, sP);
-        sP.setStrokeCap(Paint.Cap.BUTT); sP.setStyle(Paint.Style.FILL);
-        fP.setColor(0xFF45B47F);
-        c.save(); c.rotate(28, 2, -69);
-        c.drawOval(1, -74, 14, -66, fP);
-        c.restore();
-
-        drawFace(c, -10.5f, -36, 10.5f, mode, now, false);
-    }
-
-    // ══ 形象 1：奶团小猫 ══
-    private void drawCat(Canvas c, Data d, long now, int mode) {
-        // 摇尾巴（身体右侧后面）
-        float tailWag = (float) Math.sin(now * 0.005) * 7f;
-        sP.setStyle(Paint.Style.STROKE); sP.setStrokeCap(Paint.Cap.ROUND);
-        sP.setColor(0xFFEAD5B8); sP.setStrokeWidth(8f);
-        tmpPath.reset();
-        tmpPath.moveTo(20, -9);
-        tmpPath.cubicTo(42, -10, 44, -34 + tailWag, 34, -38 + tailWag);
-        c.drawPath(tmpPath, sP);
-        sP.setStrokeCap(Paint.Cap.BUTT); sP.setStyle(Paint.Style.FILL);
-
-        // 耳朵（先于身体画，内耳粉色）
-        fP.setColor(0xFFFFF4E4);
-        tmpPath.reset(); tmpPath.moveTo(-25, -46); tmpPath.lineTo(-29, -68); tmpPath.lineTo(-7, -56); tmpPath.close();
-        c.drawPath(tmpPath, fP);
-        tmpPath.reset(); tmpPath.moveTo(25, -46); tmpPath.lineTo(29, -68); tmpPath.lineTo(7, -56); tmpPath.close();
-        c.drawPath(tmpPath, fP);
-        fP.setColor(0xFFFFB8C6);
-        tmpPath.reset(); tmpPath.moveTo(-23, -50); tmpPath.lineTo(-25, -62); tmpPath.lineTo(-12, -54); tmpPath.close();
-        c.drawPath(tmpPath, fP);
-        tmpPath.reset(); tmpPath.moveTo(23, -50); tmpPath.lineTo(25, -62); tmpPath.lineTo(12, -54); tmpPath.close();
-        c.drawPath(tmpPath, fP);
-
-        // 身体/圆脸一体 chibi
-        fP.setColor(0xFFFFF4E4);
-        tmpR.set(-28, -59, 28, -2);
-        c.drawRoundRect(tmpR, 24, 24, fP);
-        sP.setStyle(Paint.Style.STROKE); sP.setColor(0xFFE4CFB4); sP.setStrokeWidth(1.5f);
-        c.drawRoundRect(tmpR, 24, 24, sP);
-        sP.setStyle(Paint.Style.FILL);
-
-        // 小手
-        fP.setColor(0xFFFFF4E4);
-        c.drawCircle(-27, -21, 5, fP);
-        c.drawCircle(27, -21, 5, fP);
-
-        // 薄荷围巾 + 金铃铛
-        fP.setColor(0xFF7AD6A8);
-        tmpR.set(-26, -19, 26, -12);
-        c.drawRoundRect(tmpR, 3.5f, 3.5f, fP);
-        fP.setColor(0xFFF5C45E);
-        c.drawCircle(0, -11.5f, 4f, fP);
-        fP.setColor(0xFF9C7424);
-        c.drawCircle(0, -10f, 1.2f, fP);
-
-        // 胡须
-        sP.setStyle(Paint.Style.STROKE); sP.setColor(0xFFC4AC8E); sP.setStrokeWidth(1.4f); sP.setStrokeCap(Paint.Cap.ROUND);
-        c.drawLine(-15, -38, -25, -40, sP);
-        c.drawLine(-15, -34, -25, -32, sP);
-        c.drawLine(15, -38, 25, -40, sP);
-        c.drawLine(15, -34, 25, -32, sP);
-        sP.setStrokeCap(Paint.Cap.BUTT); sP.setStyle(Paint.Style.FILL);
-
-        drawFace(c, -10f, -40, 10f, mode, now, false);
-        // 小猫粉色三角鼻子
-        fP.setColor(0xFFF287A0);
-        tmpPath.reset(); tmpPath.moveTo(-2.5f, -32); tmpPath.lineTo(2.5f, -32); tmpPath.lineTo(0, -29.5f); tmpPath.close();
-        c.drawPath(tmpPath, fP);
-    }
-
-    // ══ 形象 2：小机器人 ══
-    private void drawRobot(Canvas c, Data d, long now, int mode) {
-        // 天线（温度高变橙红色警示）
-        sP.setStyle(Paint.Style.STROKE); sP.setColor(0xFF9FB4BD); sP.setStrokeWidth(3f);
-        c.drawLine(0, -56, 0, -66, sP);
-        sP.setStyle(Paint.Style.FILL);
-        boolean hot = mode == 3;
-        fP.setColor(hot ? 0xFFFF784F : 0xFF5CE0A8);
-        c.drawCircle(0, -68, 4.5f, fP);
-        fP.setColor(hot ? 0x33FF784F : 0x335CE0A8);
-        c.drawCircle(0, -68, 8 + (float) Math.sin(now * 0.008) * 2f, fP);
-
-        // 小脚
-        fP.setColor(0xFF9FB4BD);
-        tmpR.set(-16, -5, -5, 0); c.drawRoundRect(tmpR, 2, 2, fP);
-        tmpR.set(5, -5, 16, 0); c.drawRoundRect(tmpR, 2, 2, fP);
-
-        // 耳侧模块
-        fP.setColor(0xFF7AD6A8);
-        tmpR.set(-34, -44, -27, -28); c.drawRoundRect(tmpR, 3, 3, fP);
-        tmpR.set(27, -44, 34, -28); c.drawRoundRect(tmpR, 3, 3, fP);
-
-        // 机身
-        fP.setColor(0xFFEDF3F5);
-        tmpR.set(-28, -57, 28, -4);
-        c.drawRoundRect(tmpR, 14, 14, fP);
-        sP.setStyle(Paint.Style.STROKE); sP.setColor(0xFFBECFD6); sP.setStrokeWidth(1.6f);
-        c.drawRoundRect(tmpR, 14, 14, sP);
-        sP.setStyle(Paint.Style.FILL);
-
-        // 深色屏幕脸
-        fP.setColor(0xFF1E2A27);
-        tmpR.set(-23, -51, 23, -16);
-        c.drawRoundRect(tmpR, 9, 9, fP);
-
-        // 眼睛（薄荷荧光）
-        drawFace(c, -10f, -38, 10f, mode, now, true);
-
-        // 音乐播放时嘴部加跳动电平柱（画在屏幕下半部，盖住普通嘴位置）
-        if (d.mHas && d.mPlaying && mode != 1 && now - feedAt >= 1250) {
-            fP.setColor(0xFF6FF0B5);
-            for (int i = -1; i <= 1; i++) {
-                float h = 2f + 3.5f * (float) Math.abs(Math.sin(now * 0.012 + i * 1.7));
-                tmpR.set(i * 4.5f - 1.2f, -26 - h, i * 4.5f + 1.2f, -26);
-                c.drawRoundRect(tmpR, 1, 1, fP);
-            }
-        }
-    }
-
-    // ══ 道具层（与宠物同坐标系：脚底中心为原点）══
-    private void drawProps(Canvas c, Data d, long now, int mode) {
-        // 1a. 送信阶段：完整信封叼在怀里（倒计时到就自动拆开）
-        if (curMail != null && mailStage == 1) {
-            fP.setShader(null); fP.setStyle(Paint.Style.FILL); fP.setColor(0xFFFFFFFF);
-            tmpR.set(-13, -26, 13, -9);
-            c.drawRoundRect(tmpR, 3, 3, fP);
-            sP.setStyle(Paint.Style.STROKE); sP.setColor(0xFF45B47F); sP.setStrokeWidth(1.5f);
-            c.drawRoundRect(tmpR, 3, 3, sP);
-            sP.setStyle(Paint.Style.FILL);
-            sP.setStrokeWidth(1.4f);
-            tmpPath.reset();
-            tmpPath.moveTo(-13, -25); tmpPath.lineTo(0, -16); tmpPath.lineTo(13, -25);
-            c.drawPath(tmpPath, sP);
-            drawHeart(c, 0, -16, 3.2f, 0xFFF27D98);
-            sP.setStyle(Paint.Style.FILL);
-        } else if (now - mailOpenFxAt < 1900) {
-            // 1b. 刚拆开：信纸从信封里展开上浮
-            float u = (now - mailOpenFxAt) / 1900f;
-            float lift = Math.min(1f, u * 2.4f) * 15f;
-            fP.setShader(null); fP.setStyle(Paint.Style.FILL);
-            fP.setColor(0xFFFFFFFF);
-            tmpR.set(-11, -26 - lift, 11, -10 - lift);
-            c.drawRoundRect(tmpR, 2, 2, fP);
-            sP.setStyle(Paint.Style.STROKE); sP.setColor(0xFFDCEAE2); sP.setStrokeWidth(1f);
-            c.drawRoundRect(tmpR, 2, 2, sP);
-            sP.setStyle(Paint.Style.FILL);
-            sP.setColor(0xFF7AD6A8); sP.setStrokeWidth(1.5f);
-            c.drawLine(-7, -21 - lift, 7, -21 - lift, sP);
-            c.drawLine(-7, -17 - lift, 5, -17 - lift, sP);
-            sP.setStyle(Paint.Style.FILL);
-            fP.setColor(0xFFFFFFFF);
-            tmpR.set(-13, -21, 13, -8);
-            c.drawRoundRect(tmpR, 3, 3, fP);
-            sP.setStyle(Paint.Style.STROKE); sP.setColor(0xFF45B47F); sP.setStrokeWidth(1.3f);
-            c.drawRoundRect(tmpR, 3, 3, sP);
-            c.drawLine(-12, -20, 0, -12, sP);
-            c.drawLine(12, -20, 0, -12, sP);
-            sP.setStyle(Paint.Style.FILL);
-        }
-
-        // 2. 过热扇子（扇扇子动作）或清凉冰感圈
-        if (mode == 3 || now < coolUntil) {
-            boolean cooling = now < coolUntil && mode != 3;
-            if (now < coolUntil) {
-                // 清凉光环气泡
-                sP.setStyle(Paint.Style.STROKE); sP.setColor(0x886EC6F5); sP.setStrokeWidth(2f);
-                c.drawCircle(0, -36, 42 + (float) Math.sin(now * 0.006) * 3f, sP);
-                sP.setStyle(Paint.Style.FILL);
-            }
-            // 右手小扇子：扇形往复摆动
-            float fanA = (float) Math.sin(now * 0.014) * 26f;
-            c.save();
-            c.translate(31, -24);
-            c.rotate(fanA);
-            fP.setColor(0xFFFFF6E8);
-            tmpPath.reset();
-            tmpPath.moveTo(0, 0);
-            tmpPath.arcTo(new RectF(-18, -28, 18, 8), -150, 120);
-            tmpPath.close();
-            c.drawPath(tmpPath, fP);
-            sP.setStyle(Paint.Style.STROKE); sP.setColor(0xFF45B47F); sP.setStrokeWidth(1.2f);
-            c.drawArc(new RectF(-18, -28, 18, 8), -150, 120, false, sP);
-            sP.setStyle(Paint.Style.FILL);
-            fP.setColor(0xFF8B6F47);
-            tmpR.set(-1.5f, -1, 1.5f, 9); c.drawRect(tmpR, fP);
-            c.restore();
-
-            // 汗滴（非降温状态时头顶两侧飞汗）
-            if (mode == 3) {
-                float sp = (now % 700) / 700f;
-                for (int s = -1; s <= 1; s += 2) {
-                    fP.setColor(0xFF6EC6F5);
-                    fP.setAlpha((int) (230 * (1 - sp)));
-                    c.drawCircle(s * (30 + sp * 12), -54 + sp * 18, 2.8f, fP);
-                    fP.setAlpha(255);
-                }
-            }
-        }
-
-        // 3. 玩耍毛线球（在地毯上弹跳的线球）
-        if (now < playUntil) {
-            float u = ((now % 900) / 900f);
-            float bx = 46 + (float) Math.sin(u * Math.PI * 2) * 10;
-            float by = -4 - (float) Math.abs(Math.sin(u * Math.PI)) * 22;
-            fP.setColor(0xFFFF9EB5);
-            c.drawCircle(bx, by, 9, fP);
-            sP.setStyle(Paint.Style.STROKE); sP.setColor(0xFFE46B8A); sP.setStrokeWidth(1.4f);
-            c.drawLine(bx - 6, by - 4, bx + 6, by + 4, sP);
-            c.drawLine(bx - 7, by + 1, bx + 4, by + 7, sP);
-            c.drawLine(bx - 2, by - 8, bx + 8, by - 2, sP);
-            sP.setStyle(Paint.Style.FILL);
-        }
-
-        // 4. 小鱼干投喂抛物线（从右侧飞进嘴）
-        if (now - feedAt < 480) {
-            float u = (now - feedAt) / 480f;
-            float fx0 = 90 - u * 92;
-            float fy0 = -46 - (float) Math.sin(u * Math.PI) * 26 + u * 20;
-            c.save();
-            c.translate(fx0, fy0);
-            c.rotate(-u * 90);
-            fP.setColor(0xFFE8A85C);
-            c.drawOval(-8, -4, 6, 4, fP);
-            tmpPath.reset(); tmpPath.moveTo(5, 0); tmpPath.lineTo(11, -5); tmpPath.lineTo(11, 5); tmpPath.close();
-            c.drawPath(tmpPath, fP);
-            c.restore();
-        }
-
-        // 5. 睡觉 Zzz
-        if (mode == 1) {
-            for (int i = 0; i < 3; i++) {
-                float u = (((now + i * 500) % 1800) / 1800f);
-                fP.setColor(Ui.dark ? 0xFFB8C8BE : 0xFF7C9A88);
-                fP.setAlpha((int) (255 * (1f - u)));
-                Ui.txtLS(c, "Z", 24 + u * 14, -58 - u * 24, 9 + u * 5, Ui.dark ? 0xFFB8C8BE : 0xFF7C9A88, Ui.SANS_B, 0);
-            }
-            fP.setAlpha(255);
-        }
-    }
-
     /** 陪玩毛线球（精灵图没有 play 动作，在地毯右侧单独弹跳）。 */
     private void drawYarnBall(Canvas c, long now) {
         float u = ((now % 900) / 900f);

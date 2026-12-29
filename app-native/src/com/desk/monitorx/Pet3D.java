@@ -36,7 +36,8 @@ import javax.microedition.khronos.opengles.GL10;
  */
 public final class Pet3D {
     private static final String[] PREFIX = {"xiaotuanzi", "naituanmao", "xiaojiyou"};
-    public static final String[] ANIMS = {"idle", "feed", "jump", "open", "pat", "mail", "hot", "sleep", "wave"};
+    public static final String[] ANIMS = {"idle", "feed", "jump", "open", "pat", "mail", "hot", "sleep", "wave",
+            "play", "danceA", "danceB", "notify", "alarm"};
 
     // 宠物舞台在 960×540 逻辑坐标中的 3D 视图窗口（避开顶栏 y=419 与气泡小尾巴 x=697）
     public static final float VIEW_L = 494f, VIEW_T = 418f, VIEW_R = 690f, VIEW_B = 521f;

@@ -23,7 +23,6 @@ public final class Cfg {
     public String deviceName = "";
     public int themeForce = 0;        // 0=自动(19:00-07:00夜) 1=深 2=浅
     public boolean oldMode = false;   // 省电档：去发光/阴影、降帧
-    public boolean pet3d = false;     // 宠物使用真 3D 模型渲染；默认 2D 精灵，设置里可手动打开（GL 不可用/资产缺失自动回退 2D）
     public boolean musicAuto = true;  // 音乐自动进入音乐页
     public long pairedAt = 0;
 
@@ -59,13 +58,6 @@ public final class Cfg {
         deviceName = sp.getString("deviceName", "");
         themeForce = sp.getInt("themeForce", 0);
         oldMode = sp.getBoolean("oldMode", false);
-        // 2D 精灵为默认路线：老存档里存过 pet3d=true 的，这次更新后一次性迁移回 2D；之后用户在设置里手动打开仍然生效
-        if (!sp.getBoolean("pet2dDefault", false)) {
-            pet3d = false;
-            sp.edit().putBoolean("pet2dDefault", true).putBoolean("pet3d", false).apply();
-        } else {
-            pet3d = sp.getBoolean("pet3d", false);
-        }
         musicAuto = sp.getBoolean("musicAuto", true);
         pairedAt = sp.getLong("pairedAt", 0);
         kar = sp.getBoolean("kar", true);
@@ -91,7 +83,6 @@ public final class Cfg {
                 .putString("deviceName", deviceName)
                 .putInt("themeForce", themeForce)
                 .putBoolean("oldMode", oldMode)
-                .putBoolean("pet3d", pet3d)
                 .putBoolean("musicAuto", musicAuto)
                 .putLong("pairedAt", pairedAt)
                 .putBoolean("kar", kar)
