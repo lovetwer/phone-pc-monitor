@@ -8,6 +8,8 @@ cd "$(dirname "$0")"
 SDK="${ANDROID_HOME:-/c/Users/10292/AppData/Local/Android/Sdk}"
 BT="$SDK/build-tools/33.0.1"
 PLAT="$SDK/platforms/android-33/android.jar"
+# aapt2 是 Windows 原生程序，参数里的 /c/... 路径在某些 MSYS 环境下不会被自动转换，统一转成 Windows 路径
+command -v cygpath >/dev/null 2>&1 && PLAT="$(cygpath -w "$PLAT")"
 JH="${MONITORX_JDK_HOME:-/c/Program Files/Java/jdk-17}"   # CI 可用环境变量覆盖
 JAVAC="$JH/bin/javac.exe"
 JAR="$JH/bin/jar.exe"
